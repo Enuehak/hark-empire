@@ -1,7 +1,7 @@
 # hark-empire — on-demand GitHub Actions departments
 
 Every workflow is `workflow_dispatch` only: no schedules, no keep-alive, no polling, no mining.
-Each run = 1 short `plan` job + 1–4 parallel workers (targets are split across them; max-parallel 4),
+Each run = 1 short `plan` job + up to 4 parallel workers (one worker for models),
 each with `timeout-minutes` (default 20, capped at 60), then exits. Results: `result.md` / `result.json`
 artifact per worker (kept 7 days) + job summary.
 
@@ -15,3 +15,13 @@ artifact per worker (kept 7 days) + job summary.
 
 Optional secrets: `LLM_API_KEY` (models), `EMPIRE_PAT` (clone private repos in ui/ops).
 Private repo on GitHub Free: 2,000 Actions minutes/month (each job rounds up to whole minutes).
+
+## Model rate limits
+
+`dept-models` runs one worker for all prompts and models. GitHub Actions queues overlapping model runs in this repository. Each run uses one rolling 60-second token budget, configured by `tokens_per_minute` (default 8,000; lower it for a smaller provider allowance). The budget estimates prompt tokens from UTF-8 bytes plus framing and reserves the full maximum completion; it is not the provider's tokenizer or a quota guarantee. Budget state is per run and does not cover recent requests from a prior run, other repositories, or other clients sharing the provider quota.
+
+On HTTP 429, the worker retries at most twice. It honors `Retry-After` up to 60 seconds, or uses jittered backoff if the header is missing or invalid. If the header calls for a longer wait or retries are exhausted, the worker stops sending requests and uploads its partial results.
+
+## QA and UI setup
+
+The QA and UI jobs cache package downloads using the pinned requirements and the UI npm lockfile. Playwright installs its matching Chromium and system dependencies in a separate step. GitHub Actions shows the setup and check steps separately; the UI report records screenshot and Lighthouse times per page without changing viewports or artifact paths.

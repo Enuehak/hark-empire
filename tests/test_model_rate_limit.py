@@ -1,0 +1,66 @@
+import unittest
+from email.utils import formatdate
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from model_rate_limit import TokenBudget, post_with_budget, request_cost, retry_after_seconds
+
+
+class RateLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.delays = []
+        self.budget = TokenBudget(1000, clock=lambda: self.now, sleep=self.sleep)
+
+    def sleep(self, delay):
+        self.delays.append(delay)
+        self.now += delay
+
+    @staticmethod
+    def response(status, retry_after=None):
+        return SimpleNamespace(status_code=status, headers={"Retry-After": retry_after}, close=Mock())
+
+    def post(self, send, cost=600):
+        return post_with_budget(send, self.budget, cost, sleep=self.sleep, jitter=lambda *_: 0)
+
+    def test_budget_is_shared_across_calls(self):
+        send = Mock(return_value=self.response(200))
+        self.post(send)
+        self.post(send)
+        self.assertEqual(self.delays, [60])
+        self.assertEqual(send.call_count, 2)
+
+    def test_retry_after_and_retry_share_budget(self):
+        limited, ok = self.response(429, "2"), self.response(200)
+        send = Mock(side_effect=[limited, ok])
+        self.assertIs(self.post(send), ok)
+        self.assertEqual(self.delays, [2, 58])
+        limited.close.assert_called_once()
+
+    def test_retry_after_http_date_and_invalid(self):
+        self.assertEqual(retry_after_seconds(formatdate(160, usegmt=True), now=lambda: 100), 60)
+        for value in ("garbage", "NaN", "-1", None):
+            self.assertIsNone(retry_after_seconds(value))
+
+    def test_long_retry_after_returns_without_retry(self):
+        limited = self.response(429, "61")
+        send = Mock(return_value=limited)
+        self.assertIs(self.post(send), limited)
+        send.assert_called_once()
+        self.assertEqual(self.delays, [])
+
+    def test_backoff_is_bounded(self):
+        replies = [self.response(429) for _ in range(3)]
+        send = Mock(side_effect=replies)
+        self.assertIs(self.post(send, 100), replies[-1])
+        self.assertEqual(self.delays, [1, 2])
+        self.assertEqual(send.call_count, 3)
+
+    def test_request_above_budget_is_not_sent(self):
+        send = Mock()
+        with self.assertRaises(ValueError):
+            self.post(send, 1001)
+        send.assert_not_called()
+
+    def test_estimate_includes_utf8_byte_length(self):
+        self.assertEqual(request_cost([{"content": "한"}]) - request_cost([{"content": "a"}]), 2)

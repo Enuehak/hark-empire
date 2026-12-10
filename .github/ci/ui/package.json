@@ -1,0 +1,7 @@
+{
+  "name": "hark-empire-ui-ci",
+  "private": true,
+  "dependencies": {
+    "lighthouse": "13.8.0"
+  }
+}
