@@ -1,0 +1,66 @@
+name: "정찰부 Research (dept-research)"
+run-name: "정찰부: ${{ inputs.task || 'run' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Research instructions / question (used as search query if no targets)"
+        type: string
+        required: false
+        default: ""
+      targets:
+        description: "URLs to crawl or search queries, newline/comma separated; split across up to 4 workers"
+        type: string
+        required: false
+        default: ""
+      timeout:
+        description: "Per-worker timeout in minutes (1-60, default 20)"
+        type: string
+        required: false
+        default: "20"
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      timeout: ${{ steps.p.outputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: scripts }
+      - id: p
+        run: python3 scripts/plan.py
+        env:
+          TARGETS: ${{ inputs.targets }}
+          TIMEOUT: ${{ inputs.timeout }}
+          DEFAULT_TARGETS: ""
+  work:
+    needs: plan
+    name: "worker ${{ matrix.worker }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TASK: ${{ inputs.task }}
+      SHARD_TARGETS: ${{ matrix.targets }}
+      WORKER: ${{ matrix.worker }}
+      OUT_DIR: out
+      PYTHONPATH: scripts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q requests beautifulsoup4
+      - run: python scripts/research.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: research-worker-${{ matrix.worker }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: warn

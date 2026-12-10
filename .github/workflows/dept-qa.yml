@@ -1,0 +1,72 @@
+name: "QA부 E2E tests (dept-qa)"
+run-name: "QA부: ${{ inputs.task || 'run' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Test notes. Lines 'expect: <text>' assert that text appears on each page"
+        type: string
+        required: false
+        default: ""
+      targets:
+        description: "URLs to test (default https://023a228e.nip.io); split across up to 4 workers"
+        type: string
+        required: false
+        default: ""
+      timeout:
+        description: "Per-worker timeout in minutes (1-60, default 20)"
+        type: string
+        required: false
+        default: "20"
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      timeout: ${{ steps.p.outputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: scripts }
+      - id: p
+        run: python3 scripts/plan.py
+        env:
+          TARGETS: ${{ inputs.targets }}
+          TIMEOUT: ${{ inputs.timeout }}
+          DEFAULT_TARGETS: "https://023a228e.nip.io"
+  work:
+    needs: plan
+    name: "worker ${{ matrix.worker }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TASK: ${{ inputs.task }}
+      SHARD_TARGETS: ${{ matrix.targets }}
+      WORKER: ${{ matrix.worker }}
+      OUT_DIR: out
+      PYTHONPATH: scripts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q pytest playwright requests && python -m playwright install --with-deps chromium
+      - id: t
+        run: |
+          mkdir -p out
+          set +e; pytest tests -q -p no:cacheprovider --junitxml=out/junit.xml; echo "rc=$?" >> "$GITHUB_OUTPUT"; exit 0
+      - run: python scripts/qa_report.py
+        if: always()
+      - run: exit ${{ steps.t.outputs.rc }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-worker-${{ matrix.worker }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: warn

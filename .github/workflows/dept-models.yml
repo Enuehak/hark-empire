@@ -1,0 +1,77 @@
+name: "모델평가부 model eval (dept-models)"
+run-name: "모델평가부: ${{ inputs.task || 'run' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Optional system prompt / eval instructions"
+        type: string
+        required: false
+        default: ""
+      targets:
+        description: "Prompts, one per line (default: a built-in 4-prompt set); split across up to 4 workers"
+        type: string
+        required: false
+        default: ""
+      timeout:
+        description: "Per-worker timeout in minutes (1-60, default 20)"
+        type: string
+        required: false
+        default: "20"
+      base_url:
+        description: "OpenAI-compatible base URL, e.g. https://api.openai.com/v1"
+        type: string
+        required: true
+      model:
+        description: "Model name(s), comma separated"
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      timeout: ${{ steps.p.outputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: scripts }
+      - id: p
+        run: python3 scripts/plan.py
+        env:
+          TARGETS: ${{ inputs.targets }}
+          TIMEOUT: ${{ inputs.timeout }}
+          DEFAULT_TARGETS: ""
+  work:
+    needs: plan
+    name: "worker ${{ matrix.worker }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TASK: ${{ inputs.task }}
+      SHARD_TARGETS: ${{ matrix.targets }}
+      WORKER: ${{ matrix.worker }}
+      OUT_DIR: out
+      PYTHONPATH: scripts
+      BASE_URL: ${{ inputs.base_url }}
+      MODEL: ${{ inputs.model }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q requests
+      - run: python scripts/models.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: models-worker-${{ matrix.worker }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: warn

@@ -1,0 +1,71 @@
+name: "보안·인프라부 security/infra (dept-ops)"
+run-name: "보안·인프라부: ${{ inputs.task || 'run' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Notes for this check"
+        type: string
+        required: false
+        default: ""
+      targets:
+        description: "URLs (uptime/latency/TLS) or repo URLs / 'self' (pip-audit, npm audit, gitleaks, docker build); split across up to 4 workers"
+        type: string
+        required: false
+        default: ""
+      timeout:
+        description: "Per-worker timeout in minutes (1-60, default 20)"
+        type: string
+        required: false
+        default: "20"
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      timeout: ${{ steps.p.outputs.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: scripts }
+      - id: p
+        run: python3 scripts/plan.py
+        env:
+          TARGETS: ${{ inputs.targets }}
+          TIMEOUT: ${{ inputs.timeout }}
+          DEFAULT_TARGETS: "self"
+  work:
+    needs: plan
+    name: "worker ${{ matrix.worker }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TASK: ${{ inputs.task }}
+      SHARD_TARGETS: ${{ matrix.targets }}
+      WORKER: ${{ matrix.worker }}
+      OUT_DIR: out
+      PYTHONPATH: scripts
+      EMPIRE_PAT: ${{ secrets.EMPIRE_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          pip install -q pip-audit
+          V=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/gitleaks/gitleaks/releases/latest | python -c "import sys,json;print(json.load(sys.stdin)['tag_name'].lstrip('v'))")
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz" | sudo tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+      - run: python scripts/ops.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ops-worker-${{ matrix.worker }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: warn
