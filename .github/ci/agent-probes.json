@@ -1,5 +1,5 @@
 {
-  "_note": "27 probes: 19 live service/worker endpoints + 8 model/registry endpoints. GitHub Models is kept as 3 canary rows; it answers with a placeholder on some networks, so the AI panel only uses it when its catalog is reachable.",
+  "_note": "28 probes: 20 live service/worker endpoints + 8 model/registry endpoints. GitHub Models is kept as 3 canary rows; it answers with a placeholder on some networks, so the AI panel only uses it when its catalog is reachable.",
   "http": [
     {
       "name": "home",
@@ -33,6 +33,13 @@
       "name": "workers-api",
       "path": "/models/api/workers",
       "expect": "nodes",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "pulse-api",
+      "path": "/models/api/pulse",
+      "expect": "pool",
       "kind": "json",
       "budget_ms": 3000
     },

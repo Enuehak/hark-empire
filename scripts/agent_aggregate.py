@@ -26,13 +26,19 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[1]).resolve()
+sys.path.insert(0, str(ROOT / "scripts"))
 OUT = Path(os.environ.get("OUT_DIR", "out"))
 OUT.mkdir(parents=True, exist_ok=True)
 ART = Path(os.environ.get("ARTIFACTS_DIR", "artifacts"))
-BASE = (os.environ.get("SITE_BASE") or "https://023a228e.nip.io").rstrip("/")
+BASE = (os.environ.get("SITE_BASE") or "https://jakebot.v6.army").rstrip("/")
 TOKEN = (os.environ.get("EXT_MCP_TOKEN") or "").strip()
+# The label jake-agent's governor_sync polls for. No secret, no token: the repo itself is
+# the hand-off channel, and only a patch that passed this job's gate can carry the label.
+LABEL = (os.environ.get("PR_LABEL") or "auto-govern").strip()
+GOVERNED_SURFACES = ["home", "workers-ui", "workers-api", "pulse-api", "mc-status"]
 PUBLISH = (os.environ.get("PUBLISH") or "true").lower() not in ("false", "0", "no", "")
 TASK = (os.environ.get("TASK") or "").strip()
+AUDIT = (os.environ.get("AUDIT_PANEL") or "1").lower() not in ("false", "0", "no", "")
 UA = "hark-auto-agent/1.0 (+github actions)"
 BRANCH_PREFIX = "agent/auto-"
 
@@ -160,6 +166,70 @@ def validate_patch(patch):
             "results": [{"name": r["name"], "rc": r["rc"], "out": r["out"][:800]} for r in results]}
 
 
+def ensure_label():
+    """Create the label once; `--force` makes a repeat run idempotent."""
+    return run(["gh", "label", "create", LABEL, "--color", "1D76DB",
+                "--description", "jake-agent 자율통치 루프가 검증 후 올린 PR (governor_sync가 수거)",
+                "--force"], timeout=120)
+
+
+def open_ops_pr(audit):
+    """감사 감점을 govern/ops-requests/*.json 으로 커밋해 auto-govern PR로 올린다.
+
+    시크릿(EXT_MCP_TOKEN)이 없어도 서버까지 닿는 통로: PR은 라벨만 달고,
+    jake-agent의 governor_sync가 읽어 task_runner 큐에 안전한 종류로 넣는다.
+    """
+    stamp = time.strftime("%Y%m%d-%H%M")
+    branch = f"agent/audit-{stamp}"
+    open_prs = run(["gh", "pr", "list", "--state", "open", "--label", LABEL,
+                    "--json", "headRefName", "--jq", ".[].headRefName"])
+    if open_prs["rc"] == 0 and open_prs["out"].strip():
+        return {"ok": False, "skipped": "an auto-govern pull request is already open"}
+    labelled = ensure_label().get("rc") == 0
+    rel = f"govern/ops-requests/{stamp}.json"
+    target = ROOT / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"version": 1, "source": "blind-audit-panel", "generated": audit.get("generated"),
+               "median": audit.get("median"), "panel": audit.get("panel_ok"),
+               "actions": audit.get("actions") or []}
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=1))
+    doc = ROOT / "docs" / "audit" / f"{stamp}.md"
+    doc.parent.mkdir(parents=True, exist_ok=True)
+    doc.write_text("\n".join(["# 블라인드 이종 AI 감사", "",
+                              f"- 중앙값: {audit.get('median')}/100 · 패널 {audit.get('panel_ok')}종",
+                              f"- 판정: {json.dumps(audit.get('verdicts'), ensure_ascii=False)}", "",
+                              "## 감점", ""] + [f"- {d['item']}: {d['why']} → {d['fix']}"
+                                                for d in (audit.get("deductions") or [])]) + "\n")
+    for cmd in (["git", "config", "user.name", "hark-auto-agent"],
+                ["git", "config", "user.email", "auto-agent@users.noreply.github.com"],
+                ["git", "checkout", "-b", branch]):
+        run(cmd)
+    add = run(["git", "add", "--", rel, str(doc.relative_to(ROOT))])
+    commit = run(["git", "commit", "-m",
+                  f"audit: blind panel {audit.get('median')}/100 with "
+                  f"{len(audit.get('deductions') or [])} deductions"])
+    push = run(["git", "push", "-u", "origin", branch])
+    if add["rc"] != 0 or commit["rc"] != 0 or push["rc"] != 0:
+        return {"ok": False, "branch": branch, "error": "commit/push failed",
+                "detail": (commit["out"] + push["out"])[-500:]}
+    body = ["## 블라인드 이종 AI 감사 → 개선 큐", "",
+            f"- 중앙값 **{audit.get('median')}/100** · 패널 {audit.get('panel_ok')}종 (블라인드)",
+            "- 요청: `" + rel + "`", "", "### 감점", ""] + \
+           [f"- **{d['item']}** — {d['why']} → {d['fix']}" for d in (audit.get("deductions") or [])[:8]] + \
+           ["", "_jake-agent의 `governor_sync`가 이 PR을 읽어 matilda 100점 확인 뒤 "
+                "task_runner 개선 큐에 넣습니다._"]
+    (OUT / "ops-pr-body.md").write_text("\n".join(body) + "\n")
+    pr_cmd = ["gh", "pr", "create", "--base", "main", "--head", branch,
+              "--title", f"audit: 이종 AI 감사 {audit.get('median')}/100 — 감점 정리 요청",
+              "--body-file", str(OUT / "ops-pr-body.md")]
+    if labelled:
+        pr_cmd += ["--label", LABEL]
+    pr = run(pr_cmd)
+    url = next((l.strip() for l in pr["out"].splitlines() if "https://github.com/" in l), "")
+    return {"ok": pr["rc"] == 0, "branch": branch, "url": url, "request": rel,
+            "labelled": labelled}
+
+
 def open_pr(patch, ui_issues):
     stamp = time.strftime("%Y%m%d-%H%M")
     branch = f"{BRANCH_PREFIX}{stamp}"
@@ -168,6 +238,7 @@ def open_pr(patch, ui_issues):
     if open_prs["rc"] == 0 and any(l.startswith(BRANCH_PREFIX)
                                    for l in open_prs["out"].split()):
         return {"ok": False, "skipped": "an agent pull request is already open"}
+    labelled = ensure_label().get("rc") == 0
     steps = []
     for cmd in (["git", "config", "user.name", "hark-auto-agent"],
                 ["git", "config", "user.email", "auto-agent@users.noreply.github.com"],
@@ -185,8 +256,8 @@ def open_pr(patch, ui_issues):
             "### 검증", "- compileall / pytest / ruff 통과 (workflow 재검증)", ""]
     if ui_issues:
         body += ["### 동시에 관측된 라이브 UI 이슈"] + [f"- {i}" for i in ui_issues[:8]] + [""]
-    body.append("_4시간마다 도는 `auto-coding-ui-agent.yml`이 만들었습니다. "
-                "검증을 통과한 패치만 이 PR로 옵니다._")
+    body.append(f"_2시간마다 도는 `auto-coding-ui-agent.yml`이 만들었습니다. "
+                f"검증을 통과한 패치만 `{LABEL}` 라벨로 이 PR에 옵니다._")
     (OUT / "pr-body.md").write_text("\n".join(body))
     add = run(["git", "add", "--"] + [f["path"] for f in patch["files"]])
     commit = run(["git", "commit", "-m",
@@ -195,14 +266,17 @@ def open_pr(patch, ui_issues):
     if push["rc"] != 0:
         return {"ok": False, "branch": branch, "steps": steps + [add, commit, push],
                 "error": "push failed"}
-    pr = run(["gh", "pr", "create", "--base", "main", "--head", branch,
+    pr_cmd = ["gh", "pr", "create", "--base", "main", "--head", branch,
               "--title", f"auto-agent: {patch.get('summary', 'automated improvement')[:60]}",
-              "--body-file", str(OUT / "pr-body.md")])
+              "--body-file", str(OUT / "pr-body.md")]
+    if labelled:
+        pr_cmd += ["--label", LABEL]
+    pr = run(pr_cmd)
     url = ""
     for line in pr["out"].splitlines():
         if "https://github.com/" in line:
             url = line.strip()
-    return {"ok": pr["rc"] == 0, "branch": branch, "url": url,
+    return {"ok": pr["rc"] == 0, "branch": branch, "url": url, "labelled": labelled,
             "steps": steps + [add, commit, push, pr], "error": "" if pr["rc"] == 0 else pr["out"][-600:]}
 
 
@@ -217,13 +291,38 @@ def main():
     patch = load(find_in("code-agent", "patch.json") or "") or {}
     probe = load(find_in("api-probe", "probe-report.json") or "") or {}
 
+    audit = {}
+    if AUDIT:
+        try:
+            import agent_audit  # noqa: PLC0415
+            audit = agent_audit.run_audit(ui, probe)
+        except Exception as e:  # noqa: BLE001 - the audit never breaks the run
+            audit = {"kind": "blind-audit", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+
     ui_scores = {k: (v or {}).get("score") for k, v in ui.items()}
     ui_issues = sorted({i for v in ui.values() for i in ((v or {}).get("issues") or [])})
     probe_up = f"{probe.get('up')}/{probe.get('total')}" if probe else "n/a"
     static_findings = (code.get("static") or {}).get("findings", []) if code else []
 
+    # 외부 통치자의 진단: 이름 붙인 5개 표면을 한 표로 모은다.
+    by_name = {r.get("name"): r for r in (probe.get("results") or [])}
+    governor = {
+        "schedule": "every 2h (cron) or dispatched by jake-agent/governor_sync",
+        "base": BASE,
+        "label": LABEL,
+        "surfaces": [{"name": n,
+                      "ok": (by_name.get(n) or {}).get("ok"),
+                      "status": (by_name.get(n) or {}).get("status"),
+                      "ms": (by_name.get(n) or {}).get("ms"),
+                      "url": (by_name.get(n) or {}).get("url")} for n in GOVERNED_SURFACES],
+        "ui": ui_scores,
+        "verdict": ("healthy" if all((by_name.get(n) or {}).get("ok")
+                                     for n in GOVERNED_SURFACES) else "degraded"),
+    }
+
     report = {
         "kind": "final",
+        "governor": governor,
         "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "task": TASK,
         "ui": {"scores": ui_scores, "issues": ui_issues,
@@ -231,6 +330,8 @@ def main():
         "probe": {"up": probe.get("up"), "total": probe.get("total"),
                   "latency_ms": probe.get("latency_ms"), "slow": probe.get("slow"),
                   "down": [r["name"] for r in (probe.get("results") or []) if not r.get("ok")]},
+        "audit": {k: audit.get(k) for k in ("median", "min", "max", "panel_ok",
+                                            "deductions", "verdicts", "error")},
         "code": {"static_findings": static_findings,
                  "work_items": len(code.get("work_list") or []),
                  "panel_calls": code.get("panel_calls") or [],
@@ -253,6 +354,11 @@ def main():
         else:
             report["publish"]["ok"] = False
             report["publish"]["error"] = "patch failed re-validation in aggregate"
+
+    # ---- 1b. 감사 감점 → ops-request PR (시크릿 없이도 서버 큐까지 닿는 길)
+    report["audit_publish"] = None
+    if PUBLISH and audit.get("actions"):
+        report["audit_publish"] = open_ops_pr(audit)
 
     # ---- 2. jake-agent: Matilda gate + unattended UI queue ----
     if not TOKEN:
@@ -281,6 +387,8 @@ def main():
         else:
             report["jake_queue"] = {"skipped": "no live UI issue to hand over"}
 
+    (OUT / "governor-report.json").write_text(json.dumps(governor, ensure_ascii=False, indent=1,
+                                                         default=str))
     (OUT / "final-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1,
                                                       default=str))
 
@@ -305,7 +413,22 @@ def main():
              f"| Matilda 게이트 | {mark((report['matilda'] or {}).get('passed'))} "
              f"{(report['matilda'] or {}).get('score', 'skipped')} |",
              f"| jake-agent 큐 | {mark((report['jake_queue'] or {}).get('ok'))} "
-             f"{(report['jake_queue'] or {}).get('id') or (report['jake_queue'] or {}).get('skipped') or ''} |"]
+             f"{(report['jake_queue'] or {}).get('id') or (report['jake_queue'] or {}).get('skipped') or ''} |",
+             f"| 이종 AI 감사 | {report.get('audit', {}).get('median') if not report.get('audit', {}).get('error') else 'n/a'}/100 "
+             f"({report.get('audit', {}).get('panel_ok') or 0}종) |",
+             f"| 감사→큐 PR | {mark((report.get('audit_publish') or {}).get('ok'))} "
+             f"{(report.get('audit_publish') or {}).get('url') or (report.get('audit_publish') or {}).get('skipped') or '-'} |",
+             "", "### 자율통치 진단 (5개 표면)", "", "| 표면 | 상태 | 지연 |", "|---|---|---|"]
+    for s in governor["surfaces"]:
+        lines.append(f"| `{s['name']}` | {mark(s['ok'])} {s['status']} | {s['ms']}ms |")
+    lines.append(f"\n- 판정: **{governor['verdict']}** · 서버 수거 라벨: `{LABEL}`")
+    audit_r = report.get("audit") or {}
+    if audit_r.get("error"):
+        lines += ["", f"_이종 AI 감사 생략: {audit_r['error'][:120]}_"]
+    elif audit_r.get("deductions"):
+        lines += ["", "### 이종 AI 감사 감점", ""] + [
+            f"- {d['item']} ({d['votes'] if 'votes' in d else '?'}) — {d['fix']}" 
+            for d in audit_r["deductions"][:6]]
     if ui_issues:
         lines += ["", "## 라이브 UI 이슈", ""] + [f"- {i}" for i in ui_issues[:12]]
     if static_findings:
