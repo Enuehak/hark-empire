@@ -13,6 +13,31 @@
 | `api-probe` | 매니페스트 `.github/ci/agent-probes.json`의 **27개** 엔드포인트/모델(서비스 12 + 모델·레지스트리 15) 상태·지연·형태 확인 | `probe-report.json` |
 | `aggregate` | 보고서 병합 → 패치 **재검증** → 통과분만 브랜치+PR → Matilda 100점 조회 → 라이브 UI 이슈를 jake-agent 무인 큐(`ui_polish`)로 | `final-report.json/md`, PR |
 
+## 게이트와 수리 루프
+
+AI가 만든 패치가 바로 PR이 되지는 않는다. `code-ai-agent`는 후보를 받은 뒤
+① 경로 허용목록(`scripts/`, `tests/`, `.github/ci/`, `docs/`, `README.md` — 워크플로는 불가)
+② 시크릿 패턴 스캔 ③ 문법 ④ `ruff --select E9,F63,F7,F82` ⑤ 기존 단위테스트
+⑥ **패치가 추가·수정한 테스트 파일 자체**를 실제로 실행한다. 하나라도 실패하면 같은 모델에
+실패 로그를 그대로 다시 주고 **한 번만** 고쳐 오게 한다. 그래도 실패하면 패치를 버리고
+리포트에 실패 사유를 남긴다(PR 없음).
+
+## 저장소 설정 (한 번만)
+
+Settings → Actions → General → Workflow permissions에서
+**Allow GitHub Actions to create and approve pull requests**가 켜져 있어야 `aggregate`가 PR을
+만들 수 있다(2026-12-12 켬). 꺼져 있으면 run은 성공하지만 PR 단계만 실패로 기록된다.
+
+## 실측 (2026-12-12, ubuntu-latest)
+
+| 실행 | 구성 | 전체 | 데스크톱 | 모바일 | 코드 | 프로브 | 종합 |
+|---|---|---|---|---|---|---|---|
+| 1차(콜드 캐시) | full | 5m52s | 1m01s | 5m33s | 12s | 21s | 12s |
+| 5차(웜 캐시) | full | **55s** | 36s | 31s | 12s | 19s | 11s |
+
+UI 두 축 **100/100**, 엔드포인트·모델 **24/27 up**(중앙 462~638ms), 첫 PR `#3`은 common.py
+단위테스트를 AI가 작성해 게이트를 통과한 사례다.
+
 ## 안전선
 
 - **계정·저장소를 태우지 않는다.** 정기 주기는 4시간, 리포트는 Actions Summary와
