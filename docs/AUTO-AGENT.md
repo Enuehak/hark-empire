@@ -1,0 +1,53 @@
+# 자동 코딩 + UI 에이전트 (`auto-coding-ui-agent.yml`)
+
+4시간마다(`0 */4 * * *`) 또는 손으로(`workflow_dispatch`) 돈다. 한 번의 실행은 **4개 병렬
+잡 + 1개 종합 잡**이고, 끝나면 스스로 멈춘다 — 상시 데몬도, 폴링도, 빈 커밋도 없다.
+모든 잡은 `timeout-minutes`로 잘리고, 같은 순간에 두 번 돌면 새 실행이 이전 실행을
+취소한다(`concurrency.cancel-in-progress`).
+
+| 잡 | 하는 일 | 산출물 |
+|---|---|---|
+| `desktop-ui` | Playwright 1440x900으로 홈 `/`, 채팅 `/workspace/chats/new`, `/models/workers`, `/mc/`를 실제로 열어 HTTP 상태·콘솔 오류·가로 스크롤·도크 겹침·캡션 대비 측정 | 스크린샷 + `ui-report.json` |
+| `mobile-ui` | 같은 4면을 390x844(iPhone UA)로 | 스크린샷 + `ui-report.json` |
+| `code-ai-agent` | `compileall`·`ruff`·단위테스트·저장소 불변식(워크플로가 없는 CI 파일을 참조하는지, README 표에 워크플로가 빠졌는지) → 두 벤더가 패치 초안 → 제3모델이 익명 심사·병합 → 경로/시크릿/문법/테스트 게이트 | `code-report.json`, 통과 시 `patch.json` |
+| `api-probe` | 매니페스트 `.github/ci/agent-probes.json`의 **27개** 엔드포인트/모델(서비스 12 + 모델·레지스트리 15) 상태·지연·형태 확인 | `probe-report.json` |
+| `aggregate` | 보고서 병합 → 패치 **재검증** → 통과분만 브랜치+PR → Matilda 100점 조회 → 라이브 UI 이슈를 jake-agent 무인 큐(`ui_polish`)로 | `final-report.json/md`, PR |
+
+## 안전선
+
+- **계정·저장소를 태우지 않는다.** 정기 주기는 4시간, 리포트는 Actions Summary와
+  artifact로만 남기고, 커밋은 "검증을 통과한 실제 코드 개선"이 있을 때만 PR로 만든다.
+  같은 에이전트 PR이 이미 열려 있으면 새로 만들지 않는다.
+- **비밀 값은 저장소에 없다.** 워크플로는 `secrets.EXT_MCP_TOKEN` 하나만 참조하고,
+  스크립트는 토큰을 로그·아티팩트에 쓰지 않는다. AI 추론은 Actions 기본
+  `GITHUB_TOKEN`(models: read)으로 GitHub Models를 쓰므로 별도 키가 필요 없다.
+- **라이브 서버는 직접 고치지 않는다.** live 변경이 필요하면 `/ext-mcp` 잠금·백업·문법
+  게이트·Matilda 자동 롤백이 걸린 jake-agent 무인 큐에 등록하고, 서버가 자기 게이트로
+  반영한다.
+- **`.github/workflows/`는 에이전트가 건드릴 수 없다**(경로 게이트에서 거부). 생성된
+  내용에 토큰·키 패턴이 보이면 그 파일은 버린다.
+
+## 손으로 돌리기
+
+```
+gh workflow run auto-coding-ui-agent.yml -f task="tests/test_plan.py에 샤딩 단위테스트 추가"
+gh run list --workflow auto-coding-ui-agent.yml -L 3
+gh run view <run-id> --log-failed
+```
+
+`mode`로 범위를 줄일 수 있다: `audit`(UI 두 잡만), `code`(코딩·프로브만), `full`(기본).
+`publish=false`면 패치를 검증만 하고 PR은 만들지 않는다.
+
+## 로컬 실행
+
+파이썬 3.12와 Playwright Chromium이 있으면 같은 스크립트가 그대로 돈다.
+
+```
+python -m pip install -r .github/ci/agent-requirements.txt
+python -m playwright install chromium
+
+UI_VIEWPORTS=desktop python scripts/agent_ui.py     # out/ui-report.json + out/screens/
+python scripts/agent_code.py                        # 정적분석 + AI 패널
+python scripts/agent_probe.py                       # 27개 프로브
+PUBLISH=false python scripts/agent_aggregate.py     # 보고서만 (PR·큐 없이)
+```

@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""Auto agent · static analysis + multi-model patch drafting (read-only on main).
+
+Half one is deterministic: compile every module, run ruff, run the unit tests and check
+the repository's own invariants (a workflow that references a missing CI file, a README
+table that does not list a workflow, and so on). Those findings are the work list.
+
+Half two is the AI panel: two different vendors draft a minimal patch for the work list,
+a third model judges the anonymous drafts and returns one merged patch, and a deterministic
+gate (path allowlist, secret scan, syntax, ruff, unit tests) decides whether the patch may
+leave this job at all. Nothing is committed here: out/patch.json is the candidate that the
+aggregate job re-validates before it becomes a pull request.
+
+Exit code is 0 unless the job itself breaks; the caller reads out/code-report.json.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[1]).resolve()
+OUT = Path(os.environ.get("OUT_DIR", "out"))
+OUT.mkdir(parents=True, exist_ok=True)
+TASK = (os.environ.get("TASK") or "").strip()
+UI_REPORT = os.environ.get("UI_REPORT") or ""
+GH_MODELS = "https://models.github.ai/inference/chat/completions"
+POLLINATIONS = "https://text.pollinations.ai/openai"
+UA = "hark-auto-agent/1.0 (+github actions)"
+
+# ---------------------------------------------------------------- AI transport
+
+
+def _post(url, payload, headers, timeout=90):
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Content-Type": "application/json",
+                                          "User-Agent": UA, **headers})
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read(250000).decode("utf-8", "replace")
+            return {"ok": True, "status": r.status,
+                    "ms": int((time.monotonic() - t0) * 1000), "body": body}
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read(500).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": False, "status": e.code, "ms": int((time.monotonic() - t0) * 1000),
+                "body": "", "error": f"HTTP {e.code} {detail[:200]}"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "status": 0, "ms": int((time.monotonic() - t0) * 1000),
+                "body": "", "error": f"{type(e).__name__}: {str(e)[:160]}"}
+
+
+def ask(vendor, model, messages, max_tokens=2600, temperature=0.2):
+    """One chat completion through a vendor that needs no stored secret."""
+    if vendor == "github":
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+        if not token:
+            return {"ok": False, "error": "no GITHUB_TOKEN"}
+        return _post(GH_MODELS, {"model": model, "messages": messages,
+                                 "max_tokens": max_tokens, "temperature": temperature},
+                     {"Authorization": "Bearer " + token})
+    if vendor == "pollinations":
+        return _post(POLLINATIONS, {"model": model, "messages": messages,
+                                    "max_tokens": max_tokens, "temperature": temperature,
+                                    "referrer": "hark-empire-auto-agent"}, {})
+    return {"ok": False, "error": f"unknown vendor {vendor}"}
+
+
+def text_of(res):
+    if not res.get("ok"):
+        return ""
+    try:
+        return json.loads(res["body"])["choices"][0]["message"]["content"] or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def json_of(text):
+    """Pull the first JSON object out of a model answer (fences, prose, retries)."""
+    if not text:
+        return None
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    candidate = fence.group(1) if fence else text
+    for chunk in (candidate, candidate[candidate.find("{"):candidate.rfind("}") + 1]):
+        try:
+            obj = json.loads(chunk)
+            return obj if isinstance(obj, dict) else None
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+# ---------------------------------------------------------------- static half
+
+
+def run(cmd, cwd=ROOT, timeout=600):
+    t0 = time.monotonic()
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(
+        ["scripts", os.environ.get("PYTHONPATH", "")]).strip(os.pathsep)}
+    try:
+        p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, capture_output=True,
+                           text=True, timeout=timeout, env=env)
+        return {"cmd": cmd if isinstance(cmd, str) else " ".join(cmd), "rc": p.returncode,
+                "out": (p.stdout + p.stderr)[-6000:], "ms": int((time.monotonic() - t0) * 1000)}
+    except subprocess.TimeoutExpired:
+        return {"cmd": str(cmd), "rc": 124, "out": f"timeout after {timeout}s",
+                "ms": int((time.monotonic() - t0) * 1000)}
+    except Exception as e:  # noqa: BLE001
+        return {"cmd": str(cmd), "rc": 127, "out": f"{type(e).__name__}: {e}",
+                "ms": int((time.monotonic() - t0) * 1000)}
+
+
+def syntax_check(*dirs):
+    """Parse every module without writing .pyc files into the checkout."""
+    bad = []
+    for d in dirs:
+        for path in sorted((ROOT / d).rglob("*.py")):
+            try:
+                compile(path.read_text(errors="replace"), str(path), "exec")
+            except SyntaxError as e:
+                bad.append(f"{path.relative_to(ROOT)}:{e.lineno}: {e.msg}")
+    return {"cmd": "syntax", "rc": 1 if bad else 0,
+            "out": "\n".join(bad) or "all modules parse", "ms": 0}
+
+
+def ruff_cmd():
+    """ruff CLI, whether it arrives as a binary or only as a module."""
+    exe = shutil.which("ruff")
+    if exe:
+        return [exe]
+    try:
+        import ruff  # noqa: F401
+    except Exception:  # noqa: BLE001
+        return []
+    return [sys.executable, "-m", "ruff"]
+
+
+def static_analysis():
+    checks, findings = [], []
+
+    comp = syntax_check("scripts", "tests")
+    checks.append({"name": "syntax", **comp})
+    if comp["rc"] != 0:
+        findings.append("syntax check failed: " + comp["out"][-1500:])
+
+    # The repository has older style debt, so only the fatal lint set (syntax and
+    # undefined names) is a real finding; the full style count is reported as context.
+    ruff = ruff_cmd()
+    lint = run([*ruff, "check", ".", "--output-format", "concise", *RUFF_FATAL]) if ruff else \
+        {"cmd": "ruff", "rc": 127, "out": "ruff not installed", "ms": 0}
+    checks.append({"name": "ruff_fatal", **lint})
+    if lint["rc"] != 0:
+        findings.append("ruff fatal findings (syntax/undefined names): " + lint["out"][:2500])
+    style = run([*ruff, "check", ".", "--output-format", "concise"]) if ruff else \
+        {"rc": 0, "out": ""}
+    style_count = len([line for line in style["out"].splitlines() if ": " in line])
+
+    units = run([sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
+                 "-p", "no:cacheprovider"])
+    checks.append({"name": "unit_tests", **units})
+    if units["rc"] != 0:
+        findings.append("unit tests failed: " + units["out"][-2500:])
+
+    # repository invariants: workflows must only reference files that exist, and every
+    # workflow must be listed in the README table
+    wf_dir = ROOT / ".github/workflows"
+    workflows = sorted(p.name for p in wf_dir.glob("*.yml")) if wf_dir.is_dir() else []
+    readme = (ROOT / "README.md").read_text() if (ROOT / "README.md").exists() else ""
+    missing_in_readme = [w for w in workflows if w not in readme]
+    checks.append({"name": "readme_workflow_table", "rc": 0 if not missing_in_readme else 1,
+                   "out": f"workflows={workflows} missing_in_readme={missing_in_readme}", "ms": 0})
+    if missing_in_readme:
+        findings.append("README.md does not list these workflows: "
+                        + ", ".join(missing_in_readme))
+
+    dangling = []
+    for wf in wf_dir.glob("*.yml") if wf_dir.is_dir() else []:
+        body = wf.read_text()
+        for ref in set(re.findall(r"(\.github/ci/[A-Za-z0-9_./-]+)", body)):
+            if not (ROOT / ref).exists():
+                dangling.append(f"{wf.name} -> {ref}")
+    checks.append({"name": "referenced_ci_files", "rc": 0 if not dangling else 1,
+                   "out": "; ".join(dangling) or "all referenced CI files exist", "ms": 0})
+    if dangling:
+        findings.append("workflows reference files that do not exist: " + "; ".join(dangling))
+
+    todos = []
+    marker = re.compile(r"\b(" + "TO" "DO" + "|" + "FIX" "ME" + "|" + "X" "XX" + r")\b")
+    for path in list((ROOT / "scripts").glob("*.py")) + list((ROOT / "tests").glob("*.py")):
+        for i, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            if marker.search(line):
+                todos.append(f"{path.relative_to(ROOT)}:{i}: {line.strip()[:120]}")
+    checks.append({"name": "todos", "rc": 0, "out": f"{len(todos)} markers", "ms": 0})
+
+    return {"checks": checks, "findings": findings, "todos": todos[:20],
+            "style_warnings": style_count, "workflows": workflows}
+
+
+# ---------------------------------------------------------------- patch gate
+
+ALLOWED_PREFIX = ("scripts/", "tests/", ".github/ci/", "docs/")
+ALLOWED_FILES = ("README.md",)
+RUFF_FATAL = ("--select", "E9,F63,F7,F82")
+SECRET_PATTERNS = [
+    r"ghp_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"\bsk-[A-Za-z0-9]{20,}",
+    r"\bAKIA[0-9A-Z]{16}\b", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"x-mcp-token",
+    r"EXT_MCP_TOKEN\s*[:=]", r"(?i)\b(password|passwd|secret|api[_-]?key)\s*[:=]\s*[\"'][^\"']{8,}",
+]
+
+
+def gate_patch(candidate):
+    """Deterministic acceptance gate for an AI-proposed patch."""
+    problems, files = [], []
+    raw = candidate.get("files") if isinstance(candidate, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return {"ok": False, "problems": ["model returned no files"], "files": []}
+    for item in raw[:6]:
+        if not isinstance(item, dict):
+            problems.append("file entry is not an object")
+            continue
+        path = str(item.get("path") or "").strip().lstrip("./")
+        content = item.get("content")
+        if not path or not isinstance(content, str) or not content.strip():
+            problems.append(f"{path or '(no path)'}: empty content")
+            continue
+        if path.startswith(".github/workflows/") or path.startswith(".git/"):
+            problems.append(f"{path}: workflow/control files are off limits for the agent")
+            continue
+        if not (path in ALLOWED_FILES or path.startswith(ALLOWED_PREFIX)):
+            problems.append(f"{path}: outside the writable area")
+            continue
+        if len(content.encode()) > 60000:
+            problems.append(f"{path}: {len(content.encode())} bytes, over the 60KB limit")
+            continue
+        hit = [p for p in SECRET_PATTERNS if re.search(p, content)]
+        if hit:
+            problems.append(f"{path}: looks like it contains a secret ({hit[0][:24]})")
+            continue
+        files.append({"path": path, "content": content})
+    if not files:
+        problems.append("no file survived the path/content gate")
+    return {"ok": not problems, "problems": problems, "files": files}
+
+
+def apply_and_verify(files):
+    """Write the candidate into the checkout, verify it, then restore the worktree."""
+    written, results, ok = [], [], True
+    for f in files:
+        target = ROOT / f["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f["content"])
+        written.append(f["path"])
+    syntax = syntax_check("scripts", "tests")
+    results.append({"name": "syntax", **syntax})
+    ruff = ruff_cmd()
+    if ruff:
+        lint = run([*ruff, "check", *written, "--output-format", "concise", *RUFF_FATAL])
+        results.append({"name": "ruff_fatal_changed", **lint})
+        ok = ok and lint["rc"] == 0
+    units = run([sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
+                 "-p", "no:cacheprovider"])
+    results.append({"name": "unit_tests", **units})
+    ok = ok and syntax["rc"] == 0 and units["rc"] == 0
+    # restore every path the candidate touched (the aggregate job re-applies it)
+    for path in written:
+        subprocess.run(["git", "checkout", "--", path], cwd=ROOT, capture_output=True)
+        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=ROOT,
+                                 capture_output=True)
+        if tracked.returncode != 0:
+            (ROOT / path).unlink(missing_ok=True)
+    return {"ok": ok, "files": written, "results": results}
+
+
+# ---------------------------------------------------------------- prompt
+
+SYSTEM = (
+    "You are a senior Python maintainer for a small repository of GitHub Actions helper "
+    "scripts. You return ONLY a JSON object, no prose. The repository targets Python 3.12, "
+    "uses urllib (no requests) in new scripts, keeps every script importable without "
+    "network access at import time, and must never contain credentials. Patch rules: "
+    "change as few files as possible, keep existing public behaviour and output formats, "
+    "never touch .github/workflows/, never invent functions or modules that are not in the "
+    "files I show you, and prefer adding a focused unit test over rewriting working code."
+)
+
+SCHEMA = """Return exactly:
+{"summary": "<one sentence>", "files": [{"path": "<repo relative path>", "content": "<complete new file content>"}], "risks": "<what could break>", "confidence": 0.0}
+Writable paths: scripts/*, tests/*, .github/ci/*, docs/*, README.md."""
+
+
+def context() -> str:
+    parts = []
+    budget = 26000
+    for rel in ["README.md"] + sorted(str(p.relative_to(ROOT)) for p in
+                                      (ROOT / "scripts").glob("*.py")) + sorted(
+            str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("*.py")):
+        p = ROOT / rel
+        if not p.is_file():
+            continue
+        body = p.read_text(errors="replace")
+        if len(body) > budget:
+            body = body[:budget] + "\n… truncated …"
+        parts.append(f"--- FILE {rel} ({len(body)} bytes) ---\n{body}")
+        budget -= len(body)
+        if budget <= 0:
+            break
+    return "\n\n".join(parts)
+
+
+def work_list(static, ui):
+    items = list(static["findings"])
+    if static["todos"]:
+        items += ["existing markers: " + t for t in static["todos"][:5]]
+    if ui:
+        items += [f"live UI: {i}" for i in ui.get("issues", [])[:6]]
+    if TASK:
+        items.insert(0, f"owner request: {TASK}")
+    return items
+
+
+def main():
+    t_start = time.monotonic()
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    static = static_analysis()
+    ui = {}
+    if UI_REPORT and Path(UI_REPORT).is_file():
+        try:
+            ui = json.loads(Path(UI_REPORT).read_text())
+        except Exception as e:  # noqa: BLE001
+            print(f"[warn] ui report unreadable: {e}")
+    todo = work_list(static, ui)
+    print(f"[static] {len(static['findings'])} findings, {len(todo)} work items")
+
+    panel = [("github", "openai/gpt-4.1-mini"), ("github", "openai/gpt-4o-mini"),
+             ("pollinations", "openai")]
+    drafts, calls = [], []
+    if todo:
+        question = ("Repository snapshot:\n\n" + context() + "\n\nWork list:\n"
+                    + "\n".join(f"- {i}" for i in todo[:14])
+                    + "\n\nProduce the minimal, safe patch that resolves the work list. "
+                    + SCHEMA)
+        for vendor, model in panel[:2]:
+            res = ask(vendor, model, [{"role": "system", "content": SYSTEM},
+                                     {"role": "user", "content": question}])
+            body = text_of(res)
+            obj = json_of(body)
+            calls.append({"vendor": vendor, "model": model, "phase": "draft",
+                          "ok": res.get("ok", False), "status": res.get("status"),
+                          "ms": res.get("ms"), "error": res.get("error", ""),
+                          "parsed": bool(obj)})
+            if obj:
+                drafts.append({"vendor": vendor, "model": model, "patch": obj})
+        final = None
+        if drafts:
+            if len(drafts) == 1:
+                final = drafts[0]
+            else:
+                anonymous = "\n\n".join(
+                    f"### CANDIDATE {chr(65 + i)} (from {d['vendor']})\n"
+                    + json.dumps(d["patch"], ensure_ascii=False)[:12000]
+                    for i, d in enumerate(drafts))
+                judge_prompt = (
+                    "Repository snapshot:\n\n" + context()[:16000]
+                    + "\n\nWork list:\n" + "\n".join(f"- {i}" for i in todo[:14])
+                    + "\n\nThe two candidates below were written independently. Judge them: "
+                      "reject any file content that calls a function or imports a module the "
+                      "repository does not have, that changes working behaviour without need, "
+                      "or that leaves the work list unresolved. Return ONE merged patch in the "
+                      "same schema, keeping the strongest parts of both.\n\n" + anonymous)
+                res = ask("github", "openai/gpt-4.1-mini",
+                          [{"role": "system", "content": SYSTEM},
+                           {"role": "user", "content": judge_prompt}])
+                obj = json_of(text_of(res))
+                calls.append({"vendor": "github", "model": "openai/gpt-4.1-mini",
+                              "phase": "judge", "ok": res.get("ok", False),
+                              "status": res.get("status"), "ms": res.get("ms"),
+                              "error": res.get("error", ""), "parsed": bool(obj)})
+                final = drafts[0] if not obj else {"vendor": "judge-panel",
+                                                   "model": "gpt-4.1-mini", "patch": obj}
+        else:
+            final = None
+    else:
+        final = None
+        print("[ai] nothing on the work list; skipped the panel")
+
+    patch_report = {"candidate": None, "gate": None, "verification": None}
+    if final:
+        gate = gate_patch(final["patch"])
+        patch_report["candidate"] = {"vendor": final["vendor"], "model": final["model"],
+                                     "summary": final["patch"].get("summary", ""),
+                                     "paths": [f["path"] for f in gate["files"]],
+                                     "risks": str(final["patch"].get("risks", ""))[:600]}
+        patch_report["gate"] = gate["problems"]
+        if gate["ok"]:
+            ver = apply_and_verify(gate["files"])
+            patch_report["verification"] = {"ok": ver["ok"],
+                                            "files": ver["files"],
+                                            "results": [{"name": r["name"], "rc": r["rc"],
+                                                         "out": r["out"][:1200]}
+                                                        for r in ver["results"]]}
+            if ver["ok"]:
+                (OUT / "patch.json").write_text(json.dumps(
+                    {"summary": final["patch"].get("summary", ""),
+                     "risks": str(final["patch"].get("risks", ""))[:600],
+                     "model": f"{final['vendor']}:{final['model']}",
+                     "files": gate["files"]}, ensure_ascii=False, indent=1))
+                print(f"[gate] patch accepted: {ver['files']}")
+            else:
+                print("[gate] patch rejected by tests")
+
+    report = {
+        "kind": "code-agent",
+        "started": started,
+        "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "seconds": round(time.monotonic() - t_start, 1),
+        "task": TASK,
+        "static": static,
+        "work_list": todo,
+        "ui_issues": (ui.get("issues") or [])[:10],
+        "panel_calls": calls,
+        "patch": patch_report,
+        "patch_ready": bool(patch_report["verification"]
+                            and patch_report["verification"]["ok"]),
+    }
+    (OUT / "code-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1,
+                                                     default=str))
+    lines = ["### 자동 코딩 에이전트", "",
+             f"- 정적 검사: {len(static['findings'])}건 문제 / 실행 {len(static['checks'])}종",
+             f"- 작업 목록: {len(todo)}건", ]
+    for c in calls:
+        lines.append(f"- AI {c['phase']}: {c['vendor']}:{c['model']} — "
+                     f"{'ok' if c['ok'] else 'fail'} {c['ms']}ms"
+                     + (f" ({c['error'][:80]})" if c.get("error") else ""))
+    if patch_report["candidate"]:
+        lines.append(f"- 패치 후보: {patch_report['candidate']['summary'][:160]} "
+                     f"({', '.join(patch_report['candidate']['paths']) or 'none'})")
+    lines.append(f"- 패치 준비: {'검증 통과' if report['patch_ready'] else '없음/미통과'}")
+    md = "\n".join(lines) + "\n"
+    (OUT / "code-result.md").write_text(md)
+    step = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step:
+        with open(step, "a") as f:
+            f.write(md)
+    print(md)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,6 +1,8 @@
 # hark-empire — on-demand GitHub Actions departments
 
-Every workflow is `workflow_dispatch` only: no schedules, no keep-alive, no polling, no mining.
+Every department workflow is `workflow_dispatch` only: no keep-alive, no polling, no mining.
+The one exception is `auto-coding-ui-agent.yml`, which also runs on a 4-hour schedule — see
+[자동 코딩 + UI 에이전트](docs/AUTO-AGENT.md).
 Each run = 1 short `plan` job + up to 4 parallel workers (one worker for models),
 each with `timeout-minutes` (default 20, capped at 60), then exits. Results: `result.md` / `result.json`
 artifact per worker (kept 7 days) + job summary.
@@ -12,6 +14,7 @@ artifact per worker (kept 7 days) + job summary.
 | dept-ui.yml | UI부 | repo URLs (`#branch`) or live URLs; task lines `/path` = pages |
 | dept-models.yml | 모델평가부 | prompts (one per line); inputs base_url, model; secret LLM_API_KEY optional |
 | dept-ops.yml | 보안·인프라부 | URLs (uptime/latency/TLS) or repo URLs / `self` (pip-audit, npm audit, gitleaks --redact, docker build) |
+| auto-coding-ui-agent.yml | 자동 코딩 + UI | 4시간마다: desktop/mobile Playwright UI 감사 · 정적분석+AI 패치 · 27개 엔드포인트 프로브 → 검증 통과 패치만 PR |
 
 Optional secrets: `LLM_API_KEY` (models), `EMPIRE_PAT` (clone private repos in ui/ops).
 Private repo on GitHub Free: 2,000 Actions minutes/month (each job rounds up to whole minutes).

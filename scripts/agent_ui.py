@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Auto agent · live UI + function audit (read-only).
+
+Loads every public page of the jake-agent surface in a real Chromium and measures what
+a person would notice: HTTP status/latency/expected markers, console errors, horizontal
+overflow, and on the chat page the hkl dock/steer overlap and the caption contrast.
+Screenshots land in out/screens/.
+
+The exit code stays 0 even when a page is red: the coding half of the run still has to
+happen, so the caller reads out/ui-report.json for "score" / "passed" / "issues".
+
+Env:
+  SITE_BASE      site root (default https://023a228e.nip.io)
+  UI_VIEWPORTS   desktop | mobile | both (default both)
+  UI_PAGES       optional pages, one "label|/path" per line (default home/chat/workers/mc)
+  OUT_DIR        output directory (default out)
+"""
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+OUT = Path(os.environ.get("OUT_DIR", "out"))
+OUT.mkdir(parents=True, exist_ok=True)
+SCREENS = OUT / "screens"
+SCREENS.mkdir(parents=True, exist_ok=True)
+BASE = (os.environ.get("SITE_BASE") or "https://023a228e.nip.io").rstrip("/")
+UA = "hark-auto-agent/1.0 (+github actions)"
+DESKTOP = {"width": 1440, "height": 900}
+MOBILE = {"width": 390, "height": 844}
+MOBILE_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+)
+DEFAULT_PAGES = [("home", "/"), ("chat", "/workspace/chats/new"),
+                 ("workers", "/models/workers"), ("mc", "/mc/")]
+MARKERS = {"home": "DeerFlow", "chat": "DeerFlow", "workers": "Worker", "mc": "LIVE"}
+
+CHECKS = []
+
+
+def check(code, ok, points, detail):
+    CHECKS.append({"code": code, "ok": bool(ok), "points": points, "detail": detail})
+    return bool(ok)
+
+
+def viewports():
+    want = (os.environ.get("UI_VIEWPORTS") or "both").strip().lower()
+    if want == "desktop":
+        return [("desktop", DESKTOP, False)]
+    if want == "mobile":
+        return [("mobile", MOBILE, True)]
+    return [("desktop", DESKTOP, False), ("mobile", MOBILE, True)]
+
+
+def pages():
+    raw = (os.environ.get("UI_PAGES") or "").strip()
+    if not raw:
+        return DEFAULT_PAGES
+    out = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        label, _, path = line.partition("|")
+        out.append((label.strip() or path.strip(), path.strip() or label.strip() or "/"))
+    return out or DEFAULT_PAGES
+
+
+def slug(text):
+    return re.sub(r"[^a-zA-Z0-9]+", "_", text)[:50].strip("_") or "page"
+
+
+def http(path, timeout=25):
+    req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read(400000).decode("utf-8", "replace")
+            return {"status": r.status, "ms": int((time.monotonic() - t0) * 1000), "body": body}
+    except urllib.error.HTTPError as e:
+        return {"status": e.code, "ms": int((time.monotonic() - t0) * 1000), "body": "",
+                "error": str(e)}
+    except Exception as e:  # noqa: BLE001 - any network fault is a finding, not a crash
+        return {"status": 0, "ms": int((time.monotonic() - t0) * 1000), "body": "",
+                "error": f"{type(e).__name__}: {e}"}
+
+
+OVERFLOW = """() => {
+  const de = document.documentElement;
+  const wide = [...document.querySelectorAll('body *')].filter(e => {
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1) && !e.closest('pre,code,svg');
+  }).slice(0, 4).map(e => (e.tagName.toLowerCase() + '.' + (e.className || '')).slice(0, 60));
+  return {scrollWidth: de.scrollWidth, innerWidth: innerWidth,
+          overflow: Math.max(0, de.scrollWidth - innerWidth), culprits: wide};
+}"""
+
+DOCK = """() => {
+  const R = e => { if (!e) return null; const r = e.getBoundingClientRect();
+    return {x: r.x, y: r.y, right: r.right, bottom: r.bottom}; };
+  const ov = (a, b) => { if (!a || !b) return 0;
+    const w = Math.min(a.right, b.right) - Math.max(a.x, b.x);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y);
+    return w > 0 && h > 0 ? Math.round(w * h) : 0; };
+  const dockEl = document.getElementById('hkl-dock');
+  const steerEl = document.getElementById('hkl-steer');
+  const d = R(dockEl);
+  const steer = steerEl && steerEl.classList.contains('on') ? R(steerEl) : null;
+  const header = R(document.querySelector('header'));
+  const form = R(document.querySelector('form'));
+  const turn = document.querySelector('[data-assistant-turn]');
+  const actions = turn ? R(turn.lastElementChild) : null;
+  return {dock: !!dockEl,
+          header: ov(d, header), steer: ov(d, steer), form: ov(d, form), actions: ov(d, actions),
+          steerform: ov(steer, form),
+          offscreen: d ? (d.x < -0.5 || d.right > innerWidth + 0.5 || d.y < -0.5
+                          || d.bottom > innerHeight + 0.5) : false};
+}"""
+
+CONTRAST = """() => {
+  const parse = c => { const m = /rgba?\\(([^)]+)\\)/.exec(c || ''); if (!m) return null;
+    const p = m[1].split(',').map(Number);
+    return {r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1}; };
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const lum = c => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  const bgOf = el => { let e = el, acc = null;
+    while (e) { const p = parse(getComputedStyle(e).backgroundColor);
+      if (p && p.a > 0) { if (p.a >= 0.99) return p; acc = acc || p; }
+      e = e.parentElement; }
+    return acc || {r: 6, g: 7, b: 12, a: 1}; };
+  const blend = (f, b) => ({r: f.r * f.a + b.r * (1 - f.a), g: f.g * f.a + b.g * (1 - f.a),
+                            b: f.b * f.a + b.b * (1 - f.a), a: 1});
+  const ratio = (f, b) => { f = blend(f, b); const a = lum(f), c = lum(b);
+    return (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05); };
+  let min = 99, worst = '';
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = w.nextNode())) {
+    const t = (n.textContent || '').trim();
+    if (!t) continue;
+    const el = n.parentElement;
+    if (!el || el.closest('pre,code,svg,script,style,textarea')) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.05) continue;
+    const f = parse(cs.color);
+    if (!f || f.a < 0.05) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight) continue;
+    const v = ratio(f, bgOf(el));
+    if (v < min) { min = v; worst = t.slice(0, 40); }
+  }
+  return {min: min === 99 ? null : Math.round(min * 100) / 100, worst: worst};
+}"""
+
+
+def measure(browser, label, path, viewport, tag, mobile=False):
+    ctx_kw = {"viewport": viewport, "locale": "ko-KR", "ignore_https_errors": True}
+    if mobile:
+        ctx_kw.update({"is_mobile": True, "has_touch": True, "device_scale_factor": 2,
+                       "user_agent": MOBILE_UA})
+    ctx = browser.new_context(**ctx_kw)
+    page = ctx.new_page()
+    errors = []
+    page.on("console", lambda m: errors.append(m.text[:160])
+            if m.type == "error" and "Failed to load resource" not in m.text else None)
+    page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)[:160]))
+    url = BASE + path
+    t0 = time.monotonic()
+    info = {"label": label, "path": path, "viewport": tag, "url": url}
+    try:
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(2200 if not mobile else 2500)
+        info["status"] = resp.status if resp else 0
+        info["load_ms"] = int((time.monotonic() - t0) * 1000)
+        info["title"] = page.title()
+        info["overflow"] = page.evaluate(OVERFLOW)
+        shot = SCREENS / f"{slug(label)}-{tag}.png"
+        page.screenshot(path=str(shot))
+        info["shot"] = shot.name
+        if label == "chat":
+            # open one real thread when the home screen lists them, so bubbles and the
+            # composer are actually rendered while we measure
+            try:
+                href = page.evaluate("""() => {
+                  const a = [...document.querySelectorAll('a[href*="/workspace/chats/"]')]
+                    .filter(x => !/\\/new$/.test(x.getAttribute('href')))
+                    .map(x => x.getAttribute('href'))[0];
+                  return a || null; }""")
+                if href:
+                    page.goto(BASE + href, wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(2000)
+                    info["thread"] = href
+                    page.screenshot(path=str(SCREENS / f"{slug(label)}-thread-{tag}.png"))
+            except Exception as e:  # noqa: BLE001
+                info["thread_error"] = f"{type(e).__name__}: {str(e)[:120]}"
+            info["dock"] = page.evaluate(DOCK)
+            info["contrast"] = page.evaluate(CONTRAST)
+    except Exception as e:  # noqa: BLE001 - a broken page is a finding
+        info["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+    info["console_errors"] = sorted(set(errors))[:10]
+    ctx.close()
+    return info
+
+
+def main():
+    t_start = time.monotonic()
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    results, issues = [], []
+    wanted, views = pages(), viewports()
+
+    # ---- 1. plain HTTP surface (no browser needed) ----
+    for label, path in wanted:
+        r = http(path)
+        marker = MARKERS.get(label, "")
+        ok = r["status"] == 200 and (not marker or marker in r["body"])
+        results.append({"label": label, "path": path,
+                        "http": {"status": r["status"], "ms": r["ms"], "marker": marker,
+                                 "error": r.get("error", "")}})
+        detail = f"GET {path} -> {r['status']} in {r['ms']}ms"
+        if r["status"] == 200 and marker and marker not in r["body"]:
+            detail += f" (marker '{marker}' missing)"
+        check(f"http_{label}", ok, 10, detail)
+        if not ok:
+            issues.append(f"{path}: HTTP {r['status']}"
+                          + (f" ({r['error']})" if r.get("error") else "")
+                          + (f", expected marker '{marker}'" if r["status"] == 200 else ""))
+        slow = r["ms"] > 3000
+        check(f"latency_{label}", not slow, 2, f"{path} {r['ms']}ms")
+        if slow:
+            issues.append(f"{path}: {r['ms']}ms response, over the 3000ms budget")
+
+    # ---- 2. real browser at the requested viewport(s) ----
+    browser_error = ""
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        browser_error = f"playwright import failed: {e}"
+        sync_playwright = None
+
+    if sync_playwright:
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(args=["--no-sandbox"])
+                for label, path in wanted:
+                    for tag, vp, mobile in views:
+                        info = measure(browser, label, path, vp, tag, mobile)
+                        for rec in results:
+                            if rec["label"] == label and rec["path"] == path:
+                                rec.setdefault("browser", {})[tag] = info
+                        if info.get("error"):
+                            issues.append(f"{path} ({tag}): {info['error']}")
+                            continue
+                        ov = info.get("overflow") or {}
+                        over = ov.get("overflow", 0)
+                        check(f"hscroll_{label}_{tag}", over <= 0, 2,
+                              f"{path} {tag} overflow {over}px"
+                              + (f" {ov.get('culprits')}" if over > 0 else ""))
+                        if over > 0:
+                            issues.append(f"{path} ({tag}): horizontal overflow {over}px "
+                                          f"from {ov.get('culprits') or 'unknown element'}")
+                        if label == "chat":
+                            dock = info.get("dock") or {}
+                            areas = [dock.get(k) or 0 for k in
+                                     ("header", "steer", "form", "actions", "steerform")]
+                            if dock.get("dock"):
+                                check(f"dock_overlap_{tag}", all(a == 0 for a in areas)
+                                      and not dock.get("offscreen"), 8,
+                                      f"dock overlap {areas}, offscreen {dock.get('offscreen')}")
+                                if not all(a == 0 for a in areas):
+                                    issues.append(f"chat ({tag}): hkl dock overlaps the "
+                                                  f"layout {areas}px2")
+                                if dock.get("offscreen"):
+                                    issues.append(f"chat ({tag}): hkl dock is partly outside "
+                                                  "the viewport")
+                            con = info.get("contrast") or {}
+                            if con.get("min") is not None:
+                                check(f"caption_contrast_{tag}", con["min"] >= 4.6, 6,
+                                      f"min text contrast {con['min']}:1 ({con.get('worst')})")
+                                if con["min"] < 4.6:
+                                    issues.append(f"chat ({tag}): text contrast {con['min']}:1 "
+                                                  f"for '{con.get('worst')}' (AA needs 4.6:1)")
+                        errs = info.get("console_errors") or []
+                        check(f"console_clean_{label}_{tag}", not errs, 3,
+                              f"{len(errs)} console errors")
+                        if errs:
+                            issues.append(f"{path} ({tag}): console errors {errs[:3]}")
+                browser.close()
+        except Exception as e:  # noqa: BLE001
+            browser_error = f"{type(e).__name__}: {str(e)[:200]}"
+
+    shots = sorted(p.name for p in SCREENS.glob("*.png"))
+    check("screenshots", len(shots) >= len(wanted) * len(views), 8, f"{len(shots)} screenshots")
+
+    earned = sum(c["points"] for c in CHECKS if c["ok"])
+    possible = sum(c["points"] for c in CHECKS)
+    score = round(100 * earned / possible) if possible else 0
+    report = {
+        "kind": "ui-audit",
+        "base": BASE,
+        "viewports": [v[0] for v in views],
+        "started": started,
+        "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "score": score,
+        "passed": score >= 90 and not browser_error,
+        "checks": CHECKS,
+        "issues": issues,
+        "browser_error": browser_error,
+        "pages": results,
+        "screenshots": shots,
+    }
+    (OUT / "ui-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
+
+    lines = [f"### UI 자동 점검 ({'/'.join(v[0] for v in views)})"
+             f" — {score}/100 ({'통과' if report['passed'] else '개선 필요'})", "",
+             f"- 대상: {', '.join(p for _, p in wanted)}",
+             f"- 실패 항목: {sum(1 for c in CHECKS if not c['ok'])}/{len(CHECKS)}",
+             f"- 스크린샷: {len(shots)}장 (artifact)",
+             f"- 소요: {time.monotonic() - t_start:.0f}s"]
+    if browser_error:
+        lines.append(f"- 브라우저 오류: {browser_error}")
+    if issues:
+        lines += ["", "**발견한 문제**"] + [f"- {i}" for i in issues[:20]]
+    else:
+        lines += ["", "발견한 문제 없음."]
+    md = "\n".join(lines) + "\n"
+    (OUT / "ui-result.md").write_text(md)
+    step = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step:
+        with open(step, "a") as f:
+            f.write(md)
+    print(md)
+    print(json.dumps({"score": score, "passed": report["passed"], "issues": len(issues)}))
+
+
+if __name__ == "__main__":
+    main()
