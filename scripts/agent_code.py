@@ -503,30 +503,61 @@ def main():
         final = None
         print("[ai] nothing on the work list; skipped the panel")
 
-    patch_report = {"candidate": None, "gate": None, "verification": None}
+    patch_report = {"candidate": None, "gate": None, "verification": None, "attempts": []}
     if final:
-        gate = gate_patch(final["patch"])
-        patch_report["candidate"] = {"vendor": final["vendor"], "model": final["model"],
-                                     "summary": final["patch"].get("summary", ""),
-                                     "paths": [f["path"] for f in gate["files"]],
-                                     "risks": str(final["patch"].get("risks", ""))[:600]}
-        patch_report["gate"] = gate["problems"]
-        if gate["ok"]:
+        for attempt in range(2):  # one draft, then at most one repair round
+            cand = final["patch"]
+            gate = gate_patch(cand)
+            entry = {"attempt": attempt + 1, "vendor": final["vendor"], "model": final["model"],
+                     "summary": str(cand.get("summary", ""))[:200],
+                     "paths": [f["path"] for f in gate["files"]],
+                     "gate": gate["problems"], "verified": None}
+            if not gate["ok"]:
+                patch_report["attempts"].append(entry)
+                break
             ver = apply_and_verify(gate["files"])
-            patch_report["verification"] = {"ok": ver["ok"],
-                                            "files": ver["files"],
+            entry["verified"] = ver["ok"]
+            entry["checks"] = [{"name": r["name"], "rc": r["rc"], "out": r["out"][-900:]}
+                               for r in ver["results"]]
+            patch_report["attempts"].append(entry)
+            patch_report["candidate"] = {
+                "vendor": final["vendor"], "model": final["model"],
+                "summary": cand.get("summary", ""),
+                "paths": [f["path"] for f in gate["files"]],
+                "risks": str(cand.get("risks", ""))[:600]}
+            patch_report["gate"] = gate["problems"]
+            patch_report["verification"] = {"ok": ver["ok"], "files": ver["files"],
                                             "results": [{"name": r["name"], "rc": r["rc"],
                                                          "out": r["out"][:1200]}
                                                         for r in ver["results"]]}
             if ver["ok"]:
                 (OUT / "patch.json").write_text(json.dumps(
-                    {"summary": final["patch"].get("summary", ""),
-                     "risks": str(final["patch"].get("risks", ""))[:600],
+                    {"summary": cand.get("summary", ""),
+                     "risks": str(cand.get("risks", ""))[:600],
                      "model": f"{final['vendor']}:{final['model']}",
                      "files": gate["files"]}, ensure_ascii=False, indent=1))
                 print(f"[gate] patch accepted: {ver['files']}")
-            else:
-                print("[gate] patch rejected by tests")
+                break
+            print("[gate] patch rejected by checks; asking for one repair")
+            failure = "\n\n".join(f"{r['name']} (rc={r['rc']}):\n{r['out'][-1200:]}"
+                                   for r in ver["results"] if r["rc"] != 0)
+            repair = (question + "\n\nYour previous patch failed these checks. Read the "
+                      "error text below carefully, match the repository's real behaviour, "
+                      "and return the corrected complete patch in the same JSON schema.\n\n"
+                      + failure[:6000])
+            res = ask(final["vendor"], final["model"],
+                      [{"role": "system", "content": SYSTEM},
+                       {"role": "user", "content": repair}])
+            obj = json_of(text_of(res))
+            calls.append({"vendor": final["vendor"], "model": final["model"],
+                          "family": "repair", "phase": "repair",
+                          "ok": res.get("ok", False), "status": res.get("status"),
+                          "ms": res.get("ms"), "error": res.get("error", ""),
+                          "parsed": bool(obj),
+                          "body_head": (res.get("body") or "")[:240].replace("\n", " ")})
+            if not obj:
+                break
+            final = {"vendor": final["vendor"], "model": final["model"], "patch": obj}
 
     report = {
         "kind": "code-agent",
