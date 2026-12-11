@@ -261,7 +261,8 @@ def gate_patch(candidate):
     raw = candidate.get("files") if isinstance(candidate, dict) else None
     if not isinstance(raw, list) or not raw:
         return {"ok": False, "problems": ["model returned no files"], "files": []}
-    for item in raw[:6]:
+    total = 0
+    for item in raw[:10]:
         if not isinstance(item, dict):
             problems.append("file entry is not an object")
             continue
@@ -276,9 +277,13 @@ def gate_patch(candidate):
         if not (path in ALLOWED_FILES or path.startswith(ALLOWED_PREFIX)):
             problems.append(f"{path}: outside the writable area")
             continue
-        if len(content.encode()) > 60000:
-            problems.append(f"{path}: {len(content.encode())} bytes, over the 60KB limit")
+        if len(content.encode()) > 80000:
+            problems.append(f"{path}: {len(content.encode())} bytes, over the 80KB limit")
             continue
+        total += len(content.encode())
+        if total > 200000:
+            problems.append(f"patch is {total} bytes, over the 200KB cap")
+            break
         hit = [p for p in SECRET_PATTERNS if re.search(p, content)]
         if hit:
             problems.append(f"{path}: looks like it contains a secret ({hit[0][:24]})")
@@ -304,8 +309,11 @@ def apply_and_verify(files):
         lint = run([*ruff, "check", *written, "--output-format", "concise", *RUFF_FATAL])
         results.append({"name": "ruff_fatal_changed", **lint})
         ok = ok and lint["rc"] == 0
-    units = run([sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
-                 "-p", "no:cacheprovider"])
+    suite = [sys.executable, "-m", "pytest", "-q", "tests", "-p", "no:cacheprovider"]
+    units = run(suite)
+    if units["rc"] == 4:  # no tests collected → fall back to the known file
+        units = run([sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
+                     "-p", "no:cacheprovider"])
     results.append({"name": "unit_tests", **units})
     ok = ok and syntax["rc"] == 0 and units["rc"] == 0
     changed_tests = [p for p in written
@@ -342,25 +350,83 @@ SCHEMA = """Return exactly:
 Writable paths: scripts/*, tests/*, .github/ci/*, docs/*, README.md."""
 
 
-def inventory() -> str:
-    """Every python file with its top-level symbols, so the model can see what exists."""
-    rows = []
-    for path in sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "tests").glob("*.py")):
+def repo_map() -> dict:
+    """Repo map: every module, its symbols with line ranges, imports and cross-references.
+
+    The map is what lets a multi-file patch stay anchored: the model sees which module owns
+    a symbol and what each file imports, instead of inventing helpers that do not exist.
+    Written to out/repo-map.json so the aggregate job (and jake-agent) can inspect it.
+    """
+    modules, symbols = {}, {}
+    files = sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "tests").glob("*.py"))
+    for path in files:
         rel = str(path.relative_to(ROOT))
-        names = []
+        src = path.read_text(errors="replace")
         try:
-            tree = ast.parse(path.read_text(errors="replace"))
-        except SyntaxError:
-            tree = None
-        if tree:
-            for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    names.append(node.name)
-                elif isinstance(node, ast.Assign):
-                    for tgt in node.targets:
-                        if isinstance(tgt, ast.Name) and tgt.id.isupper():
-                            names.append(tgt.id)
-        rows.append(f"- {rel}: {', '.join(names[:24]) or '(no top-level symbols)'}")
+            tree = ast.parse(src)
+        except SyntaxError as e:
+            modules[rel] = {"error": f"SyntaxError line {e.lineno}", "bytes": len(src)}
+            continue
+        imports, entries = [], []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imports += [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.append(node.module)
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                entry = {"name": node.name, "kind": type(node).__name__.replace("Def", ""),
+                         "lines": [node.lineno, getattr(node, "end_lineno", node.lineno)]}
+                doc = ast.get_docstring(node) or ""
+                if doc:
+                    entry["doc"] = doc.splitlines()[0][:110]
+                if isinstance(node, ast.ClassDef):
+                    entry["methods"] = [n.name for n in node.body
+                                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))][:12]
+                else:
+                    called = sorted({n.func.id for n in ast.walk(node)
+                                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)})
+                    if called:
+                        entry["calls"] = called[:12]
+                entries.append(entry)
+                symbols.setdefault(node.name, []).append(rel)
+            elif isinstance(node, ast.Assign):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name) and tgt.id.isupper():
+                        entries.append({"name": tgt.id, "kind": "const", "line": node.lineno})
+        modules[rel] = {"bytes": len(src), "lines": src.count("\n") + 1,
+                        "imports": sorted(set(imports))[:14], "symbols": entries[:40]}
+    rm = {"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+          "modules": modules,
+          "symbol_index": {k: v for k, v in sorted(symbols.items()) if len(v) > 1}}
+    try:
+        (OUT / "repo-map.json").write_text(json.dumps(rm, ensure_ascii=False, indent=1))
+    except Exception:  # noqa: BLE001
+        pass
+    return rm
+
+
+def inventory() -> str:
+    """Compact repo map for the prompt: file, lines, symbols with ranges, imports."""
+    rm = repo_map()
+    rows = []
+    for rel, m in rm["modules"].items():
+        if m.get("error"):
+            rows.append(f"- {rel}: {m['error']}")
+            continue
+        syms = []
+        for s in m.get("symbols") or []:
+            if s.get("kind") == "const":
+                syms.append(f"{s['name']}@{s['line']}")
+            else:
+                rng = f"{s['lines'][0]}-{s['lines'][1]}"
+                syms.append(f"{s['name']}({rng})" + (f"[cls:{','.join(s['methods'])}]" if s.get("methods") else ""))
+        rows.append(f"- {rel} ({m['lines']}L): " + ", ".join(syms[:12]))
+        if m.get("imports"):
+            rows.append(f"    imports: {', '.join(m['imports'][:8])}")
+    if rm.get("symbol_index"):
+        rows.append("- shared symbols (reuse, do not redefine): " + ", ".join(
+            f"{k}→{'/'.join(v)}" for k, v in list(rm["symbol_index"].items())[:12]))
     return "\n".join(rows)
 
 
@@ -505,7 +571,7 @@ def main():
 
     patch_report = {"candidate": None, "gate": None, "verification": None, "attempts": []}
     if final:
-        for attempt in range(2):  # one draft, then at most one repair round
+        for attempt in range(3):  # one draft, then up to two repair rounds
             cand = final["patch"]
             gate = gate_patch(cand)
             entry = {"attempt": attempt + 1, "vendor": final["vendor"], "model": final["model"],
@@ -514,7 +580,26 @@ def main():
                      "gate": gate["problems"], "verified": None}
             if not gate["ok"]:
                 patch_report["attempts"].append(entry)
-                break
+                if attempt >= 2:
+                    break
+                print("[gate] rejected before running; repair round")
+                repair = (question + "\n\nYour previous patch was rejected by the deterministic "
+                          "gate before it could run:\n" + "\n".join(gate["problems"])
+                          + "\nFix only those points (paths, size, secrets, empty files) and "
+                          "return the corrected complete patch in the same JSON schema.")
+                res = ask(final["vendor"], final["model"],
+                          [{"role": "system", "content": SYSTEM},
+                           {"role": "user", "content": repair}])
+                obj = json_of(text_of(res))
+                calls.append({"vendor": final["vendor"], "model": final["model"],
+                              "family": "repair-gate", "phase": "repair",
+                              "ok": res.get("ok", False), "status": res.get("status"),
+                              "ms": res.get("ms"), "error": res.get("error", ""),
+                              "parsed": bool(obj)})
+                if not obj:
+                    break
+                final = {"vendor": final["vendor"], "model": final["model"], "patch": obj}
+                continue
             ver = apply_and_verify(gate["files"])
             entry["verified"] = ver["ok"]
             entry["checks"] = [{"name": r["name"], "rc": r["rc"], "out": r["out"][-900:]}
@@ -538,7 +623,7 @@ def main():
                      "files": gate["files"]}, ensure_ascii=False, indent=1))
                 print(f"[gate] patch accepted: {ver['files']}")
                 break
-            print("[gate] patch rejected by checks; asking for one repair")
+            print(f"[gate] patch rejected by checks (attempt {attempt + 1}/3); repair round")
             failure = "\n\n".join(f"{r['name']} (rc={r['rc']}):\n{r['out'][-1200:]}"
                                    for r in ver["results"] if r["rc"] != 0)
             repair = (question + "\n\nYour previous patch failed these checks. Read the "
