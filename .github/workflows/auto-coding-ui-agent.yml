@@ -56,10 +56,21 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: pw-${{ runner.os }}-${{ hashFiles('.github/ci/agent-requirements.txt') }}
-      - name: Install deps + Chromium
+      - name: Install Python deps
+        run: python -m pip install -r .github/ci/agent-requirements.txt
+      - name: Install Chromium (browser cache)
+        run: python -m playwright install chromium
+      - name: Chromium system libraries (only when the launch check fails)
+        timeout-minutes: 8
         run: |
-          python -m pip install -r .github/ci/agent-requirements.txt
-          python -m playwright install --with-deps chromium
+          launch="from playwright.sync_api import sync_playwright as s; p=s().start(); b=p.chromium.launch(args=['--no-sandbox']); b.close(); p.stop()"
+          if python -c "$launch"; then
+            echo "chromium launches on the runner's own libraries"
+          else
+            echo "installing system dependencies"
+            timeout 300 python -m playwright install --with-deps chromium || true
+            python -c "$launch"
+          fi
       - name: Live UI audit (desktop)
         env:
           UI_VIEWPORTS: desktop
@@ -87,10 +98,21 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: pw-${{ runner.os }}-${{ hashFiles('.github/ci/agent-requirements.txt') }}
-      - name: Install deps + Chromium
+      - name: Install Python deps
+        run: python -m pip install -r .github/ci/agent-requirements.txt
+      - name: Install Chromium (browser cache)
+        run: python -m playwright install chromium
+      - name: Chromium system libraries (only when the launch check fails)
+        timeout-minutes: 8
         run: |
-          python -m pip install -r .github/ci/agent-requirements.txt
-          python -m playwright install --with-deps chromium
+          launch="from playwright.sync_api import sync_playwright as s; p=s().start(); b=p.chromium.launch(args=['--no-sandbox']); b.close(); p.stop()"
+          if python -c "$launch"; then
+            echo "chromium launches on the runner's own libraries"
+          else
+            echo "installing system dependencies"
+            timeout 300 python -m playwright install --with-deps chromium || true
+            python -c "$launch"
+          fi
       - name: Live UI audit (mobile)
         env:
           UI_VIEWPORTS: mobile
