@@ -71,6 +71,11 @@ jobs:
             timeout 300 python -m playwright install --with-deps chromium || true
             python -c "$launch"
           fi
+      - name: Korean fonts for readable screenshots
+        timeout-minutes: 4
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-noto-cjk || true
       - name: Live UI audit (desktop)
         env:
           UI_VIEWPORTS: desktop
@@ -113,6 +118,11 @@ jobs:
             timeout 300 python -m playwright install --with-deps chromium || true
             python -c "$launch"
           fi
+      - name: Korean fonts for readable screenshots
+        timeout-minutes: 4
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-noto-cjk || true
       - name: Live UI audit (mobile)
         env:
           UI_VIEWPORTS: mobile
