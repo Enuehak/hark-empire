@@ -13,6 +13,7 @@ aggregate job re-validates before it becomes a pull request.
 
 Exit code is 0 unless the job itself breaks; the caller reads out/code-report.json.
 """
+import ast
 import json
 import os
 import re
@@ -307,6 +308,13 @@ def apply_and_verify(files):
                  "-p", "no:cacheprovider"])
     results.append({"name": "unit_tests", **units})
     ok = ok and syntax["rc"] == 0 and units["rc"] == 0
+    changed_tests = [p for p in written
+                     if p.startswith("tests/") and p.endswith(".py") and "conftest" not in p]
+    if changed_tests:
+        t_run = run([sys.executable, "-m", "pytest", "-q", *changed_tests,
+                     "-p", "no:cacheprovider"])
+        results.append({"name": "patch_tests", **t_run})
+        ok = ok and t_run["rc"] == 0
     # restore every path the candidate touched (the aggregate job re-applies it)
     for path in written:
         subprocess.run(["git", "checkout", "--", path], cwd=ROOT, capture_output=True)
@@ -334,23 +342,62 @@ SCHEMA = """Return exactly:
 Writable paths: scripts/*, tests/*, .github/ci/*, docs/*, README.md."""
 
 
+def inventory() -> str:
+    """Every python file with its top-level symbols, so the model can see what exists."""
+    rows = []
+    for path in sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "tests").glob("*.py")):
+        rel = str(path.relative_to(ROOT))
+        names = []
+        try:
+            tree = ast.parse(path.read_text(errors="replace"))
+        except SyntaxError:
+            tree = None
+        if tree:
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    names.append(node.name)
+                elif isinstance(node, ast.Assign):
+                    for tgt in node.targets:
+                        if isinstance(tgt, ast.Name) and tgt.id.isupper():
+                            names.append(tgt.id)
+        rows.append(f"- {rel}: {', '.join(names[:24]) or '(no top-level symbols)'}")
+    return "\n".join(rows)
+
+
 def context() -> str:
-    parts = []
+    """Repository snapshot for the panel. Files named in the task come first and whole,
+    then a symbol inventory of everything, then truncated bodies while the budget lasts."""
     budget = int(os.environ.get("AI_CONTEXT_BUDGET") or 11000)
-    for rel in ["README.md"] + sorted(str(p.relative_to(ROOT)) for p in
-                                      (ROOT / "scripts").glob("*.py")) + sorted(
-            str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("*.py")):
-        p = ROOT / rel
-        if not p.is_file():
+    wanted = re.findall(r"[A-Za-z0-9_./-]+\.py", TASK or "")
+    wanted = [w.lstrip("./") for w in wanted]
+    all_files = ["README.md"] + sorted(str(p.relative_to(ROOT)) for p in
+                                       (ROOT / "scripts").glob("*.py")) + sorted(
+        str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("*.py"))
+    order = [f for f in order_files(wanted, all_files)]
+    parts = []
+    for rel in order:
+        path = ROOT / rel
+        if not path.is_file():
             continue
-        body = p.read_text(errors="replace")
-        if len(body) > budget:
-            body = body[:budget] + "\n… truncated …"
+        body = path.read_text(errors="replace")
+        if not any(rel.endswith(w) for w in wanted):
+            if len(body) > budget:
+                body = body[:budget] + "\n… truncated …"
         parts.append(f"--- FILE {rel} ({len(body)} bytes) ---\n{body}")
         budget -= len(body)
         if budget <= 0:
             break
-    return "\n\n".join(parts)
+    return "\n\n".join(parts) + "\n\n### symbol inventory\n" + inventory()
+
+
+def order_files(wanted, all_files):
+    """Task-mentioned files first, in the order they were mentioned, then the rest."""
+    picked = []
+    for name in wanted:
+        for rel in all_files:
+            if (rel.endswith("/" + name) or rel == name) and rel not in picked:
+                picked.append(rel)
+    return picked + [rel for rel in all_files if rel not in picked]
 
 
 def work_list(static, ui):
