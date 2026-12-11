@@ -85,6 +85,42 @@ def text_of(res):
         return ""
 
 
+def github_catalog(token):
+    """Model ids this token may call, or [] when the catalog is not reachable."""
+    if not token:
+        return []
+    req = urllib.request.Request("https://models.github.ai/catalog/models",
+                                 headers={"Authorization": "Bearer " + token,
+                                          "Accept": "application/json", "User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            data = json.loads(r.read(400000).decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - discovery is best effort
+        return []
+    rows = data if isinstance(data, list) else (data.get("models") or data.get("data") or [])
+    ids = []
+    for row in rows:
+        if isinstance(row, dict):
+            mid = row.get("id") or row.get("name")
+            if isinstance(mid, str) and "/" in mid:
+                ids.append(mid)
+        elif isinstance(row, str) and "/" in row:
+            ids.append(row)
+    return ids
+
+
+def pick_panel(catalog):
+    """One model per publisher, preferring the families that write code well."""
+    order = ["openai", "meta", "mistral", "mistralai", "cohere", "microsoft", "deepseek"]
+    picked = []
+    for want in order:
+        hit = next((m for m in catalog if m.split("/")[0].lower().startswith(want)
+                    and "embed" not in m.lower()), None)
+        if hit:
+            picked.append(hit)
+    return picked
+
+
 def json_of(text):
     """Pull the first JSON object out of a model answer (fences, prose, retries)."""
     if not text:
@@ -341,17 +377,22 @@ def main():
     todo = work_list(static, ui)
     print(f"[static] {len(static['findings'])} findings, {len(todo)} work items")
 
-    panel = [
-        ("github", "openai/gpt-4.1-mini", "OpenAI"),
-        ("github", "meta/Llama-3.3-70B-Instruct", "Meta"),
-        ("github", "mistral-ai/mistral-small-2503", "Mistral"),
-        ("github", "openai/gpt-4o-mini", "OpenAI"),
-        ("pollinations", "openai", "Pollinations"),
-    ]
-    judges = [("github", "openai/gpt-4o-mini", "OpenAI"),
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    catalog = github_catalog(token)
+    live = [(("github", m, m.split("/")[0].title()) for m in pick_panel(catalog))] if catalog \
+        else []
+    panel = [*live,
+             ("github", "openai/gpt-4.1-mini", "Openai"),
+             ("github", "meta/Llama-3.3-70B-Instruct", "Meta"),
+             ("github", "mistral-ai/mistral-small-2503", "Mistral"),
+             ("github", "openai/gpt-4o-mini", "Openai"),
+             ("pollinations", "openai", "Pollinations")]
+    judges = [*live[1:],
+              ("github", "openai/gpt-4o-mini", "Openai"),
               ("github", "cohere/Cohere-command-a", "Cohere"),
               ("github", "microsoft/Phi-4", "Microsoft"),
               ("pollinations", "openai", "Pollinations")]
+    rpt_catalog = {"discovered": len(catalog), "sample": catalog[:8]}
     drafts, calls = [], []
     if todo:
         question = ("Repository snapshot:\n\n" + context() + "\n\nWork list:\n"
@@ -446,6 +487,7 @@ def main():
         "work_list": todo,
         "ui_issues": (ui.get("issues") or [])[:10],
         "panel_calls": calls,
+        "catalog": rpt_catalog,
         "patch": patch_report,
         "patch_ready": bool(patch_report["verification"]
                             and patch_report["verification"]["ok"]),
