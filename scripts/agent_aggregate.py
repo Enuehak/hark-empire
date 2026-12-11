@@ -287,11 +287,14 @@ def main():
     # ---- 3. one page the owner can read ----
     def mark(v):
         return "✅" if v else ("⏭" if v is None else "❌")
+
+    def fmt_ui(score):
+        return "skipped" if score is None else f"{score}/100"
     lines = ["# 자동 코딩 + UI 에이전트 리포트", "",
              f"- 실행: {report['generated']} · 지시: {TASK or '(정기 점검)'}", "",
              "| 축 | 결과 |", "|---|---|",
-             f"| 데스크톱 UI (1440x900) | {ui_scores.get('desktop', 'n/a')}/100 |",
-             f"| 모바일 UI (390x844) | {ui_scores.get('mobile', 'n/a')}/100 |",
+             f"| 데스크톱 UI (1440x900) | {fmt_ui(ui_scores.get('desktop'))} |",
+             f"| 모바일 UI (390x844) | {fmt_ui(ui_scores.get('mobile'))} |",
              f"| 엔드포인트·모델 | {probe_up} up · 중앙 "
              f"{(probe.get('latency_ms') or {}).get('median', 'n/a')}ms |",
              f"| 정적 검사 | {len(static_findings)}건 발견 / 작업 {report['code']['work_items']}건 |",

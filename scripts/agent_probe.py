@@ -69,7 +69,8 @@ def post_chat(url, payload, headers, timeout=60):
 
 
 def probe_http(entry):
-    url = BASE + entry["path"]
+    path = entry["path"]
+    url = path if path.startswith("http") else BASE + path
     res = get(url)
     expect = entry.get("expect") or ""
     shape_ok = bool(expect) and expect in res["body"]

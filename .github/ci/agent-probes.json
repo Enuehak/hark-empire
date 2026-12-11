@@ -1,34 +1,180 @@
 {
-  "_note": "27 probes: 13 live service endpoints + 14 model/registry endpoints. Edit freely; the probe job only reports, it never fails the run.",
+  "_note": "27 probes: 19 live service/worker endpoints + 8 model/registry endpoints. GitHub Models is kept as 3 canary rows; it answers with a placeholder on some networks, so the AI panel only uses it when its catalog is reachable.",
   "http": [
-    {"name": "home", "path": "/", "expect": "DeerFlow", "kind": "html", "budget_ms": 3000},
-    {"name": "chat-new", "path": "/workspace/chats/new", "expect": "DeerFlow", "kind": "html", "budget_ms": 4000},
-    {"name": "models-index", "path": "/models/", "expect": "models", "kind": "html", "budget_ms": 3000},
-    {"name": "workers-ui", "path": "/models/workers", "expect": "Worker", "kind": "html", "budget_ms": 3000},
-    {"name": "workers-api", "path": "/models/api/workers", "expect": "nodes", "kind": "json", "budget_ms": 3000},
-    {"name": "tasks-api", "path": "/models/api/tasks", "expect": "summary", "kind": "json", "budget_ms": 3000},
-    {"name": "health-log", "path": "/models/api/health-log", "expect": "runs", "kind": "json", "budget_ms": 3000},
-    {"name": "mc-home", "path": "/mc/", "expect": "LIVE", "kind": "html", "budget_ms": 3000},
-    {"name": "mc-status", "path": "/mc/api/status", "expect": "ok", "kind": "json", "budget_ms": 3000},
-    {"name": "alexa-skill", "path": "/alexa", "expect": "ok", "kind": "json", "budget_ms": 3000},
-    {"name": "alexa-model", "path": "/alexa/interaction-model.json", "expect": "interactionModel", "kind": "json", "budget_ms": 3000},
-    {"name": "live-ux-js", "path": "/hark-live-ux.js", "expect": "hkl", "kind": "js", "budget_ms": 3000},
-    {"name": "console-stats", "path": "/api/console/stats", "expect": "total_runs", "kind": "json", "budget_ms": 3000}
+    {
+      "name": "home",
+      "path": "/",
+      "expect": "DeerFlow",
+      "kind": "html",
+      "budget_ms": 3000
+    },
+    {
+      "name": "chat-new",
+      "path": "/workspace/chats/new",
+      "expect": "DeerFlow",
+      "kind": "html",
+      "budget_ms": 4000
+    },
+    {
+      "name": "models-index",
+      "path": "/models/",
+      "expect": "models",
+      "kind": "html",
+      "budget_ms": 3000
+    },
+    {
+      "name": "workers-ui",
+      "path": "/models/workers",
+      "expect": "Worker",
+      "kind": "html",
+      "budget_ms": 3000
+    },
+    {
+      "name": "workers-api",
+      "path": "/models/api/workers",
+      "expect": "nodes",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "tasks-api",
+      "path": "/models/api/tasks",
+      "expect": "summary",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "health-log",
+      "path": "/models/api/health-log",
+      "expect": "runs",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "mc-home",
+      "path": "/mc/",
+      "expect": "LIVE",
+      "kind": "html",
+      "budget_ms": 3000
+    },
+    {
+      "name": "mc-status",
+      "path": "/mc/api/status",
+      "expect": "ok",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "alexa-skill",
+      "path": "/alexa",
+      "expect": "ok",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "alexa-model",
+      "path": "/alexa/interaction-model.json",
+      "expect": "interactionModel",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "live-ux-js",
+      "path": "/hark-live-ux.js",
+      "expect": "hkl",
+      "kind": "js",
+      "budget_ms": 3000
+    },
+    {
+      "name": "console-stats",
+      "path": "/api/console/stats",
+      "expect": "total_runs",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "render-worker",
+      "path": "https://free-worker.onrender.com/health",
+      "expect": "ok",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "railway-worker",
+      "path": "https://free-worker-production.up.railway.app/",
+      "expect": "ok",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "vercel-worker",
+      "path": "https://free-worker-five.vercel.app/",
+      "expect": "ok",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "netlify-worker",
+      "path": "https://free-worker.netlify.app/",
+      "expect": "free-worker",
+      "kind": "html",
+      "budget_ms": 3000
+    },
+    {
+      "name": "alwaysdata-worker",
+      "path": "https://jakeha2024.alwaysdata.net/worker",
+      "expect": "ok",
+      "kind": "json",
+      "budget_ms": 4000
+    },
+    {
+      "name": "console-runs",
+      "path": "/api/console/runs",
+      "expect": "runs",
+      "kind": "json",
+      "budget_ms": 3000
+    }
   ],
   "models": [
-    {"name": "deerflow:models", "vendor": "deerflow", "path": "/api/models"},
-    {"name": "deerflow:openapi", "vendor": "deerflow", "path": "/openapi.json"},
-    {"name": "deerflow:capabilities", "vendor": "deerflow", "path": "/api/capabilities/catalog"},
-    {"name": "gh:openai/gpt-4.1-mini", "vendor": "github", "model": "openai/gpt-4.1-mini"},
-    {"name": "gh:openai/gpt-4o-mini", "vendor": "github", "model": "openai/gpt-4o-mini"},
-    {"name": "gh:openai/gpt-4o", "vendor": "github", "model": "openai/gpt-4o"},
-    {"name": "gh:openai/gpt-4.1", "vendor": "github", "model": "openai/gpt-4.1"},
-    {"name": "gh:meta/Llama-3.3-70B-Instruct", "vendor": "github", "model": "meta/Llama-3.3-70B-Instruct"},
-    {"name": "gh:mistral-ai/mistral-small-2503", "vendor": "github", "model": "mistral-ai/mistral-small-2503"},
-    {"name": "gh:cohere/Cohere-command-a", "vendor": "github", "model": "cohere/Cohere-command-a"},
-    {"name": "gh:microsoft/Phi-4", "vendor": "github", "model": "microsoft/Phi-4"},
-    {"name": "gh:deepseek/DeepSeek-V3-0324", "vendor": "github", "model": "deepseek/DeepSeek-V3-0324"},
-    {"name": "po:openai", "vendor": "pollinations", "model": "openai"},
-    {"name": "po:openai-fast", "vendor": "pollinations", "model": "openai-fast"}
+    {
+      "name": "deerflow:models",
+      "vendor": "deerflow",
+      "path": "/api/models"
+    },
+    {
+      "name": "deerflow:openapi",
+      "vendor": "deerflow",
+      "path": "/openapi.json"
+    },
+    {
+      "name": "deerflow:capabilities",
+      "vendor": "deerflow",
+      "path": "/api/capabilities/catalog"
+    },
+    {
+      "name": "gh:openai/gpt-4.1-mini",
+      "vendor": "github",
+      "model": "openai/gpt-4.1-mini"
+    },
+    {
+      "name": "gh:openai/gpt-4o-mini",
+      "vendor": "github",
+      "model": "openai/gpt-4o-mini"
+    },
+    {
+      "name": "gh:meta/Llama-3.3-70B-Instruct",
+      "vendor": "github",
+      "model": "meta/Llama-3.3-70B-Instruct"
+    },
+    {
+      "name": "po:openai",
+      "vendor": "pollinations",
+      "model": "openai"
+    },
+    {
+      "name": "po:openai-fast",
+      "vendor": "pollinations",
+      "model": "openai-fast"
+    }
   ]
 }

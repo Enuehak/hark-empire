@@ -381,18 +381,22 @@ def main():
     catalog = github_catalog(token)
     live = [(("github", m, m.split("/")[0].title()) for m in pick_panel(catalog))] if catalog \
         else []
-    panel = [*live,
-             ("github", "openai/gpt-4.1-mini", "Openai"),
-             ("github", "meta/Llama-3.3-70B-Instruct", "Meta"),
-             ("github", "mistral-ai/mistral-small-2503", "Mistral"),
-             ("github", "openai/gpt-4o-mini", "Openai"),
-             ("pollinations", "openai", "Pollinations")]
-    judges = [*live[1:],
-              ("github", "openai/gpt-4o-mini", "Openai"),
-              ("github", "cohere/Cohere-command-a", "Cohere"),
-              ("github", "microsoft/Phi-4", "Microsoft"),
-              ("pollinations", "openai", "Pollinations")]
-    rpt_catalog = {"discovered": len(catalog), "sample": catalog[:8]}
+    use_github = bool(catalog) or os.environ.get("AI_TRY_GITHUB") == "1"
+    panel = [*live]
+    if use_github:
+        panel += [("github", "openai/gpt-4.1-mini", "Openai"),
+                  ("github", "meta/Llama-3.3-70B-Instruct", "Meta"),
+                  ("github", "mistral-ai/mistral-small-2503", "Mistral"),
+                  ("github", "openai/gpt-4o-mini", "Openai")]
+    panel.append(("pollinations", "openai", "Pollinations"))
+    judges = [*live[1:]]
+    if use_github:
+        judges += [("github", "openai/gpt-4o-mini", "Openai"),
+                   ("github", "cohere/Cohere-command-a", "Cohere"),
+                   ("github", "microsoft/Phi-4", "Microsoft")]
+    judges.append(("pollinations", "openai", "Pollinations"))
+    rpt_catalog = {"discovered": len(catalog), "sample": catalog[:8],
+                   "github_models_used": use_github}
     drafts, calls = [], []
     if todo:
         question = ("Repository snapshot:\n\n" + context() + "\n\nWork list:\n"
