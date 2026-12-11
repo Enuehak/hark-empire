@@ -341,52 +341,68 @@ def main():
     todo = work_list(static, ui)
     print(f"[static] {len(static['findings'])} findings, {len(todo)} work items")
 
-    panel = [("github", "openai/gpt-4.1-mini"), ("github", "openai/gpt-4o-mini"),
-             ("pollinations", "openai")]
+    panel = [
+        ("github", "openai/gpt-4.1-mini", "OpenAI"),
+        ("github", "meta/Llama-3.3-70B-Instruct", "Meta"),
+        ("github", "mistral-ai/mistral-small-2503", "Mistral"),
+        ("github", "openai/gpt-4o-mini", "OpenAI"),
+        ("pollinations", "openai", "Pollinations"),
+    ]
+    judges = [("github", "openai/gpt-4o-mini", "OpenAI"),
+              ("github", "cohere/Cohere-command-a", "Cohere"),
+              ("github", "microsoft/Phi-4", "Microsoft"),
+              ("pollinations", "openai", "Pollinations")]
     drafts, calls = [], []
     if todo:
         question = ("Repository snapshot:\n\n" + context() + "\n\nWork list:\n"
                     + "\n".join(f"- {i}" for i in todo[:14])
                     + "\n\nProduce the minimal, safe patch that resolves the work list. "
                     + SCHEMA)
-        for vendor, model in panel[:2]:
+        for vendor, model, family in panel:
+            if len(drafts) >= 2:
+                break
+            if any(family == d["family"] for d in drafts):
+                continue  # keep the panel on distinct model families
             res = ask(vendor, model, [{"role": "system", "content": SYSTEM},
                                      {"role": "user", "content": question}])
-            body = text_of(res)
-            obj = json_of(body)
-            calls.append({"vendor": vendor, "model": model, "phase": "draft",
-                          "ok": res.get("ok", False), "status": res.get("status"),
-                          "ms": res.get("ms"), "error": res.get("error", ""),
-                          "parsed": bool(obj)})
+            obj = json_of(text_of(res))
+            calls.append({"vendor": vendor, "model": model, "family": family,
+                          "phase": "draft", "ok": res.get("ok", False),
+                          "status": res.get("status"), "ms": res.get("ms"),
+                          "error": res.get("error", ""), "parsed": bool(obj)})
             if obj:
-                drafts.append({"vendor": vendor, "model": model, "patch": obj})
+                drafts.append({"vendor": vendor, "model": model, "family": family,
+                               "patch": obj})
         final = None
         if drafts:
             if len(drafts) == 1:
                 final = drafts[0]
             else:
                 anonymous = "\n\n".join(
-                    f"### CANDIDATE {chr(65 + i)} (from {d['vendor']})\n"
+                    f"### CANDIDATE {chr(65 + i)}\n"
                     + json.dumps(d["patch"], ensure_ascii=False)[:12000]
                     for i, d in enumerate(drafts))
                 judge_prompt = (
                     "Repository snapshot:\n\n" + context()[:16000]
                     + "\n\nWork list:\n" + "\n".join(f"- {i}" for i in todo[:14])
-                    + "\n\nThe two candidates below were written independently. Judge them: "
-                      "reject any file content that calls a function or imports a module the "
-                      "repository does not have, that changes working behaviour without need, "
-                      "or that leaves the work list unresolved. Return ONE merged patch in the "
-                      "same schema, keeping the strongest parts of both.\n\n" + anonymous)
-                res = ask("github", "openai/gpt-4.1-mini",
-                          [{"role": "system", "content": SYSTEM},
-                           {"role": "user", "content": judge_prompt}])
+                    + "\n\nThe two candidates below were written independently, by different "
+                      "model families. Judge them: reject any file content that calls a "
+                      "function or imports a module the repository does not have, that changes "
+                      "working behaviour without need, or that leaves the work list unresolved. "
+                      "Return ONE merged patch in the same schema, keeping the strongest parts "
+                      "of both.\n\n" + anonymous)
+                families = {d["family"] for d in drafts}
+                pick = next((j for j in judges if j[2] not in families), judges[0])
+                res = ask(pick[0], pick[1], [{"role": "system", "content": SYSTEM},
+                                            {"role": "user", "content": judge_prompt}])
                 obj = json_of(text_of(res))
-                calls.append({"vendor": "github", "model": "openai/gpt-4.1-mini",
+                calls.append({"vendor": pick[0], "model": pick[1], "family": pick[2],
                               "phase": "judge", "ok": res.get("ok", False),
                               "status": res.get("status"), "ms": res.get("ms"),
                               "error": res.get("error", ""), "parsed": bool(obj)})
                 final = drafts[0] if not obj else {"vendor": "judge-panel",
-                                                   "model": "gpt-4.1-mini", "patch": obj}
+                                                   "model": f"{pick[2]}:{pick[1]}",
+                                                   "patch": obj}
         else:
             final = None
     else:
