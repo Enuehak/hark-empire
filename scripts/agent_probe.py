@@ -112,7 +112,7 @@ def probe_model(entry):
     else:
         return {"name": name, "kind": "model", "ok": False, "ms": 0,
                 "error": f"unknown vendor {vendor}", "status": 0}
-    reply, tokens = "", None
+    reply, tokens, head = "", None, (res.get("body") or "")[:240].replace("\n", " ")
     if res["ok"]:
         try:
             data = json.loads(res["body"])
@@ -122,8 +122,8 @@ def probe_model(entry):
             reply = ""
     return {"name": name, "kind": "model", "vendor": vendor, "model": entry.get("model"),
             "status": res["status"], "ms": res["ms"],
-            "ok": bool(res["ok"]) and bool(reply), "reply": reply,
-            "tokens": tokens, "error": res.get("error", "")}
+            "ok": bool(res["ok"]) and bool(reply), "reply": reply, "body_head": head,
+            "tokens": tokens, "error": res.get("error", "") or ("" if reply else "no content")}
 
 
 def main():

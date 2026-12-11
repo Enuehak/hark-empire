@@ -60,7 +60,7 @@ def _post(url, payload, headers, timeout=90):
                 "body": "", "error": f"{type(e).__name__}: {str(e)[:160]}"}
 
 
-def ask(vendor, model, messages, max_tokens=2600, temperature=0.2):
+def ask(vendor, model, messages, max_tokens=2200, temperature=0.2):
     """One chat completion through a vendor that needs no stored secret."""
     if vendor == "github":
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
@@ -300,7 +300,7 @@ Writable paths: scripts/*, tests/*, .github/ci/*, docs/*, README.md."""
 
 def context() -> str:
     parts = []
-    budget = 26000
+    budget = int(os.environ.get("AI_CONTEXT_BUDGET") or 11000)
     for rel in ["README.md"] + sorted(str(p.relative_to(ROOT)) for p in
                                       (ROOT / "scripts").glob("*.py")) + sorted(
             str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("*.py")):
@@ -369,7 +369,8 @@ def main():
             calls.append({"vendor": vendor, "model": model, "family": family,
                           "phase": "draft", "ok": res.get("ok", False),
                           "status": res.get("status"), "ms": res.get("ms"),
-                          "error": res.get("error", ""), "parsed": bool(obj)})
+                          "error": res.get("error", ""), "parsed": bool(obj),
+                          "body_head": (res.get("body") or "")[:240].replace("\n", " ")})
             if obj:
                 drafts.append({"vendor": vendor, "model": model, "family": family,
                                "patch": obj})
@@ -399,7 +400,8 @@ def main():
                 calls.append({"vendor": pick[0], "model": pick[1], "family": pick[2],
                               "phase": "judge", "ok": res.get("ok", False),
                               "status": res.get("status"), "ms": res.get("ms"),
-                              "error": res.get("error", ""), "parsed": bool(obj)})
+                              "error": res.get("error", ""), "parsed": bool(obj),
+                              "body_head": (res.get("body") or "")[:240].replace("\n", " ")})
                 final = drafts[0] if not obj else {"vendor": "judge-panel",
                                                    "model": f"{pick[2]}:{pick[1]}",
                                                    "patch": obj}
