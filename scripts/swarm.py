@@ -695,7 +695,7 @@ INTEL_QUERIES = {
         ("MCP 서버", "\"MCP server\" in:description stars:>300 pushed:>{recent}"),
         ("브라우저 자동화 에이전트", "topic:browser-automation stars:>800 pushed:>{recent}"),
         ("RAG·지식검색", "topic:retrieval-augmented-generation stars:>400 pushed:>{recent}"),
-        ("무료 추론 런타임", "topic:llama.cpp OR topic:vllm stars:>2000 pushed:>{recent}"),
+        ("추론 런타임", "\"vllm\" in:name,description stars:>2000 pushed:>{recent}"),
     ],
     "ui": [
         ("디자인 시스템", "topic:design-system stars:>800 pushed:>{recent}"),
