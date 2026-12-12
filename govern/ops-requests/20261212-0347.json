@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "source": "blind-audit-panel",
+ "generated": "2026-12-12T03:46:53Z",
+ "median": 68,
+ "panel": 1,
+ "actions": [
+  {
+   "kind": "fleet_deep_check",
+   "title": "[감사] 이종 AI 1종 중앙값 68점 — 감점 4건 정리",
+   "prompt": "블라인드 이종 AI 감사 패널(중앙값 68/100)이 실측으로 지적한 항목입니다. 기존 디자인·동작 토대는 유지하고, 고친 뒤 jake-agent의 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n- 데스크톱 화면 감사 실패: UI 점수 68이며 ‘단계 1’ 텍스트 대비가 4.48:1로 기준 4.6:1에 미달했습니다. → 데스크톱 채팅의 ‘단계 1’ 텍스트 대비를 4.6:1 이상으로 높이세요.\n- 모바일 화면 감사 실패: UI 점수 68이며 ‘도구 2’ 텍스트 대비가 4.48:1로 기준 4.6:1에 미달했습니다. → 모바일 채팅의 ‘도구 2’ 텍스트 대비를 4.6:1 이상으로 높이세요.\n- 새 대화 화면 응답 실패: 새 대화 화면은 HTTP 200이지만 answered_ok=false이고 기대 마커를 찾지 못했습니다. → 새 대화 화면이 정상 콘텐츠와 기대 마커를 반환하도록 수정하세요.\n- 첫 화면 응답 실패: 첫 화면은 HTTP 200이지만 answered_ok=false이고 기대 마커를 찾지 못했습니다. → 첫 화면이 정상 콘텐츠와 기대 마커를 반환하도록 수정하세요.\n\n측정 원본: {\"desktop\": {\"score\": 68, \"passed\": false, \"issues\": [\"/: HTTP 200, expected marker 'DeerFlow'\", \"/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'\", \"chat (desktop): text contrast 4.48:1 for '단계 1' (AA needs 4.6:1)\"], \"console_errors\": 0}, \"mobile\": {\"score\": 68, \"passed\": false, \"issues\": [\"/: HTTP 200, expected marker 'DeerFlow'\", \"/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'\", \"chat (mobile): text contrast 4.48:1 for '도구 2' (AA needs 4.6:1)\"], \"console_errors\": 0}}",
+   "median": 68,
+   "votes": 1
+  }
+ ]
+}
