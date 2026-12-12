@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "source": "blind-audit-panel",
+ "generated": "2026-12-12T16:28:40Z",
+ "median": 58,
+ "panel": 1,
+ "actions": [
+  {
+   "kind": "fleet_deep_check",
+   "title": "[감사] 이종 AI 1종 중앙값 58점 — 감점 4건 정리",
+   "prompt": "블라인드 이종 AI 감사 패널(중앙값 58/100)이 실측으로 지적한 항목입니다. 기존 디자인·동작 토대는 유지하고, 고친 뒤 jake-agent의 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n- UI 감사 미통과: 데스크톱 UI 점수가 76이고 통과하지 못했으며, 감사에서 홈과 새 대화 화면의 기대 마커가 확인되지 않았습니다. → 두 화면의 렌더링에 필요한 콘텐츠를 점검해 기대 마커가 화면에 표시되게 하세요.\n- 새 대화 응답 실패: B는 HTTP 200이지만 answered_ok와 expected_marker_found가 모두 false입니다. → 새 대화 화면이 정상 응답하고 기대 마커를 반환하도록 라우트와 응답 생성을 수정하세요.\n- 채팅 홈 응답 실패: A는 HTTP 200이지만 answered_ok와 expected_marker_found가 모두 false입니다. → 홈 화면이 정상 응답하고 기대 마커를 반환하도록 라우트와 응답 생성을 수정하세요.\n- 프로브 일부 다운: 31개 중 21개만 정상이며 home, chat-new, console-stats, console-runs, deerflow:models, deerflow:openapi, deerflow:capabilities가 down으로 기록됐습니다. → down으로 기록된 7개 프로브의 라우트와 서비스 상태를 확인하고 정상 응답을 복구하세요.\n\n측정 원본: {\"desktop\": {\"score\": 76, \"passed\": false, \"issues\": [\"/: HTTP 200, expected marker 'DeerFlow'\", \"/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'\"], \"console_errors\": 0}}",
+   "median": 58,
+   "votes": 1
+  }
+ ]
+}
