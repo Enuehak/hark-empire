@@ -1,5 +1,5 @@
 {
-  "_note": "28 probes: 20 live service/worker endpoints + 8 model/registry endpoints. GitHub Models is kept as 3 canary rows; it answers with a placeholder on some networks, so the AI panel only uses it when its catalog is reachable.",
+  "_note": "31 probes: 23 live service/worker/tool endpoints + 8 model/registry endpoints. 도구 실행(autoheal)·기억 회수(prompt-hub=PROJECT-CONTEXT 도킹)·슬롯 도구(slots) 회귀를 포함한다. GitHub Models is kept as 3 canary rows; it answers with a placeholder on some networks, so the AI panel only uses it when its catalog is reachable.",
   "http": [
     {
       "name": "home",
@@ -138,6 +138,27 @@
       "name": "console-runs",
       "path": "/api/console/runs",
       "expect": "runs",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "autoheal-tool",
+      "path": "/models/api/autoheal",
+      "expect": "healthy",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "memory-hub",
+      "path": "/models/api/prompt-hub",
+      "expect": "PROJECT-CONTEXT",
+      "kind": "json",
+      "budget_ms": 3000
+    },
+    {
+      "name": "slots-tool",
+      "path": "/models/api/slots",
+      "expect": "slots",
       "kind": "json",
       "budget_ms": 3000
     }

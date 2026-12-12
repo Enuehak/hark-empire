@@ -204,7 +204,24 @@ def facts_from(ui, probe):
             "console_errors": sum(1 for c in (v.get("checks") or [])
                                   if "console" in (c.get("name") or "") and not c.get("ok")),
         }
-    return {"surfaces": rows, "ui_audit": ui_facts,
+    # 회귀 평가셋: 단순 200이 아니라 "도구가 실제로 돌았나 · 기억을 회수하나 · 지연이 예산 안인가"
+    tool = by_name.get("autoheal-tool") or {}
+    mem = by_name.get("memory-hub") or {}
+    slow = [r["name"] for r in (probe.get("results") or [])
+            if r.get("kind") == "http" and r.get("within_budget") is False]
+    reg = {
+        "tool_execution": {"ok": bool(tool.get("ok")),
+                           "note": "자동복구(autoheal) 응답이 healthy" if tool.get("ok") else "도구 실행 증거 없음"},
+        "memory_recall": {"ok": bool(mem.get("expect_found")),
+                          "note": "프롬프트 허브가 PROJECT-CONTEXT를 회수" if mem.get("expect_found")
+                                  else "기억(PROJECT-CONTEXT) 회수 실패"},
+        "latency": {"median_ms": (probe.get("latency_ms") or {}).get("median"),
+                    "max_ms": (probe.get("latency_ms") or {}).get("max"),
+                    "over_budget": slow[:10],
+                    "ok": not slow},
+    }
+    reg["ok"] = reg["tool_execution"]["ok"] and reg["memory_recall"]["ok"] and reg["latency"]["ok"]
+    return {"surfaces": rows, "ui_audit": ui_facts, "regression": reg,
             "probe_summary": {"up": probe.get("up"), "total": probe.get("total"),
                               "median_ms": (probe.get("latency_ms") or {}).get("median"),
                               "down": [r["name"] for r in (probe.get("results") or [])
@@ -219,6 +236,8 @@ def prompt_for(facts):
         "사용자 관점에서 '지금 이 서비스를 쓸 수 있는가'를 0~100점으로 냉정하게 평가하세요.\n"
         "- 100 = 즉시 쓰기 좋음(응답 빠름·오류 없음·화면 문제 없음)\n"
         "- 감점은 반드시 아래 측정값에 근거해야 합니다. 측정에 없는 추측은 감점 사유가 아닙니다.\n"
+        "- `regression`은 회귀 평가셋입니다: tool_execution(도구 실행), memory_recall(기억 회수), "
+        "latency(지연 예산). 이 중 실패한 항목은 반드시 감점에 넣으세요.\n"
         "- 감점 항목은 실행 가능한 한 줄 수정안과 함께 주세요. 최대 5개.\n\n"
         f"측정값:\n{body}\n\nJSON만 출력:\n{SCHEMA}"
     )

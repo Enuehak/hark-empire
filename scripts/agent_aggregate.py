@@ -306,6 +306,18 @@ def main():
 
     # 외부 통치자의 진단: 이름 붙인 5개 표면을 한 표로 모은다.
     by_name = {r.get("name"): r for r in (probe.get("results") or [])}
+    slow_eps = [r.get("name") for r in (probe.get("results") or [])
+                if r.get("kind") == "http" and r.get("within_budget") is False]
+    regression = {
+        "tool_execution": bool((by_name.get("autoheal-tool") or {}).get("ok")),
+        "memory_recall": bool((by_name.get("memory-hub") or {}).get("expect_found")),
+        "slot_tools": bool((by_name.get("slots-tool") or {}).get("ok")),
+        "latency_median_ms": (probe.get("latency_ms") or {}).get("median"),
+        "latency_max_ms": (probe.get("latency_ms") or {}).get("max"),
+        "over_budget": slow_eps[:10],
+    }
+    regression["ok"] = (regression["tool_execution"] and regression["memory_recall"]
+                        and regression["slot_tools"] and not slow_eps)
     governor = {
         "schedule": "every 2h (cron) or dispatched by jake-agent/governor_sync",
         "base": BASE,
@@ -323,6 +335,7 @@ def main():
     report = {
         "kind": "final",
         "governor": governor,
+        "regression": regression,
         "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "task": TASK,
         "ui": {"scores": ui_scores, "issues": ui_issues,
@@ -422,6 +435,14 @@ def main():
     for s in governor["surfaces"]:
         lines.append(f"| `{s['name']}` | {mark(s['ok'])} {s['status']} | {s['ms']}ms |")
     lines.append(f"\n- 판정: **{governor['verdict']}** · 서버 수거 라벨: `{LABEL}`")
+    reg = report.get("regression") or {}
+    lines += ["", "### 회귀 평가셋", "",
+              f"- 도구 실행: {'✅' if reg.get('tool_execution') else '❌'} · "
+              f"기억 회수: {'✅' if reg.get('memory_recall') else '❌'} · "
+              f"슬롯 도구: {'✅' if reg.get('slot_tools') else '❌'} · "
+              f"지연 중앙 {reg.get('latency_median_ms')}ms / 최대 {reg.get('latency_max_ms')}ms"]
+    if reg.get("over_budget"):
+        lines.append("- 예산 초과: " + ", ".join(reg["over_budget"]))
     audit_r = report.get("audit") or {}
     if audit_r.get("error"):
         lines += ["", f"_이종 AI 감사 생략: {audit_r['error'][:120]}_"]
