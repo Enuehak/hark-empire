@@ -1,0 +1,25 @@
+{
+  "_note": "cockroach-swarm 20샤드 정의. workflow의 plan 잡이 이 파일을 읽어 matrix를 만든다 (lanes 입력으로 일부만 실행 가능). browser=true 샤드는 Playwright/Chromium 설치 단계를 탄다.",
+  "shards": [
+    {"shard": "ui-desktop-home",     "kind": "ui",       "page": "/",                  "viewport": "desktop", "browser": true,  "what": "첫 화면 · 1440x900"},
+    {"shard": "ui-desktop-chat",     "kind": "ui",       "page": "/workspace/chats/new", "viewport": "desktop", "browser": true, "what": "새 대화 · 1440x900"},
+    {"shard": "ui-desktop-workers",  "kind": "ui",       "page": "/models/workers",    "viewport": "desktop", "browser": true,  "what": "워커 현황판 · 1440x900"},
+    {"shard": "ui-desktop-mc",       "kind": "ui",       "page": "/mc/",               "viewport": "desktop", "browser": true,  "what": "마크 라이브 · 1440x900"},
+    {"shard": "ui-mobile-home",      "kind": "ui",       "page": "/",                  "viewport": "mobile",  "browser": true,  "what": "첫 화면 · 390x844"},
+    {"shard": "ui-mobile-chat",      "kind": "ui",       "page": "/workspace/chats/new", "viewport": "mobile", "browser": true, "what": "새 대화 · 390x844"},
+    {"shard": "ui-mobile-workers",   "kind": "ui",       "page": "/models/workers",    "viewport": "mobile",  "browser": true,  "what": "워커 현황판 · 390x844"},
+    {"shard": "ui-mobile-mc",        "kind": "ui",       "page": "/mc/",               "viewport": "mobile",  "browser": true,  "what": "마크 라이브 · 390x844"},
+    {"shard": "a11y-contrast",       "kind": "contrast", "viewport": "both",           "browser": true,  "what": "WCAG 텍스트 대비 · 4페이지 x 2뷰포트"},
+    {"shard": "a11y-touch-targets",  "kind": "touch",    "viewport": "mobile",         "browser": true,  "what": "터치타깃 44px · 모바일"},
+    {"shard": "a11y-hscroll-desktop","kind": "hscroll",  "viewport": "desktop",        "browser": true,  "what": "가로 스크롤 넘침 · 데스크톱"},
+    {"shard": "a11y-hscroll-mobile", "kind": "hscroll",  "viewport": "mobile",         "browser": true,  "what": "가로 스크롤 넘침 · 모바일"},
+    {"shard": "perf-ttfb",           "kind": "ttfb",     "viewport": "desktop",        "browser": false, "what": "TTFB/TLS 6엔드포인트 x 5회"},
+    {"shard": "perf-vitals",         "kind": "vitals",   "viewport": "both",           "browser": true,  "what": "FCP/LCP/CLS · 4페이지 x 2뷰포트"},
+    {"shard": "quality-ruff",        "kind": "ruff",     "viewport": "desktop",        "browser": false, "what": "ruff·구문검사"},
+    {"shard": "quality-pytest",      "kind": "pytest",   "viewport": "desktop",        "browser": false, "what": "pytest (오프라인)"},
+    {"shard": "quality-secretscan",  "kind": "secrets",  "viewport": "desktop",        "browser": false, "what": "비밀값 패턴 스캔 (값은 마스킹)"},
+    {"shard": "intel-ai-trends",     "kind": "intel",    "topic": "ai",                "viewport": "desktop", "browser": false, "what": "GitHub 공개 검색 · AI 에이전트 트렌드"},
+    {"shard": "intel-ui-patterns",   "kind": "intel",    "topic": "ui",                "viewport": "desktop", "browser": false, "what": "GitHub 공개 검색 · UI/접근성 패턴"},
+    {"shard": "probe-endpoints",     "kind": "probe",    "viewport": "desktop",        "browser": false, "what": "공개 6엔드포인트 생존·형식"}
+  ]
+}

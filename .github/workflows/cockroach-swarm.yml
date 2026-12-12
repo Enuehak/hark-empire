@@ -1,0 +1,186 @@
+name: "🪳 병렬 스웜 (cockroach-swarm)"
+run-name: "swarm: ${{ inputs.lanes || '20샤드 전면 점검' }}"
+
+# 20개 잡이 동시에 각자 하나만 측정하고, 집계 잡이 한 장으로 모은다.
+#   - 4시간 주기(자동 코딩 에이전트의 2시간 주기와 겹치지 않게 17분에 띄운다)
+#   - 손으로 돌릴 때는 lanes 로 일부만 고를 수 있다 (예: ui-mobile,contrast)
+#   - 무료 플랜 동시 잡 한도 20을 넘지 않는다: 샤드 20개 + 집계 1개(샤드 종료 뒤 시작)
+#   - 하는 일은 공개 표면 GET·스크린샷과 공개 저장소 읽기뿐이다. 비밀값·남의 계정은 건드리지 않는다.
+on:
+  schedule:
+    - cron: "17 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      lanes:
+        description: "실행할 샤드 이름/종류 (쉼표, 비우면 20개 전부). 예: ui-mobile,contrast,probe"
+        type: string
+        required: false
+        default: ""
+      publish:
+        description: "인텔 문서·개선 큐를 auto-govern PR로 올리기"
+        type: boolean
+        default: true
+      note:
+        description: "이번 실행에 남길 메모"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write        # 집계 잡이 swarm/브랜치를 밀고 PR을 올린다
+  pull-requests: write
+  actions: read
+
+# 같은 순간에 두 번 돌지 않는다: 겹치면 새 실행이 이전 실행을 취소한다.
+concurrency:
+  group: cockroach-swarm
+  cancel-in-progress: true
+
+env:
+  # 대표 주소(별칭 023a228e.nip.io 도 같은 서버)
+  SITE_BASE: https://jakebot.v6.army
+  PYTHON_VERSION: "3.12"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  # ── 0. 샤드 정의 → matrix (.github/ci/swarm-matrix.json) ─────────────
+  plan:
+    name: "plan · 샤드 matrix"
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      count: ${{ steps.p.outputs.count }}
+      names: ${{ steps.p.outputs.names }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - id: p
+        run: python scripts/swarm.py plan --lanes "${{ inputs.lanes }}"
+      - name: Summary
+        run: |
+          echo "### 🪳 이번 스웜: ${{ steps.p.outputs.count }}개 샤드" >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ steps.p.outputs.names }}" | tr ',' '\n' | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+
+  # ── 1. 샤드 20개 (동시 실행) ─────────────────────────────────────────
+  swarm:
+    name: "${{ matrix.shard }}"
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      OUT_DIR: out
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      - name: Cache Playwright browsers
+        if: matrix.browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('.github/ci/agent-requirements.txt') }}
+
+      - name: Install browser deps
+        if: matrix.browser
+        run: python -m pip install -q -r .github/ci/agent-requirements.txt
+
+      - name: Install Chromium (cache first, system libs only when launch fails)
+        if: matrix.browser
+        timeout-minutes: 9
+        run: |
+          python -m playwright install chromium
+          launch="from playwright.sync_api import sync_playwright as s; p=s().start(); b=p.chromium.launch(args=['--no-sandbox']); b.close(); p.stop()"
+          if python -c "$launch"; then
+            echo "chromium launches on the runner's own libraries"
+          else
+            echo "installing system dependencies"
+            timeout 300 python -m playwright install --with-deps chromium || true
+            python -c "$launch"
+          fi
+
+      - name: Install lint/test deps
+        if: matrix.kind == 'ruff' || matrix.kind == 'pytest'
+        run: |
+          python -m pip install -q ruff==0.17.7 pytest==9.2.0
+
+      - name: Run shard
+        env:
+          GITHUB_TOKEN: ${{ matrix.kind == 'intel' && secrets.GITHUB_TOKEN || '' }}
+        run: |
+          python scripts/swarm.py shard \
+            --shard "${{ matrix.shard }}" \
+            --kind "${{ matrix.kind || 'probe' }}" \
+            --page "${{ matrix.page || '/' }}" \
+            --viewport "${{ matrix.viewport || 'desktop' }}" \
+            --topic "${{ matrix.topic || 'ai' }}"
+
+      - name: Upload shard result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: swarm-${{ matrix.shard }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: warn
+
+      # 나쁜 측정값은 빨간불이 아니라 결론(집계의 몫)이다.
+      # 이 잡이 빨간불이면 '측정 자체를 못 했다'는 뜻이다.
+      - name: Shard verdict
+        if: always()
+        run: |
+          python - "out/shard-${{ matrix.shard }}.json" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          e = sum(1 for f in r.get("findings", []) if f["severity"] == "error")
+          w = sum(1 for f in r.get("findings", []) if f["severity"] == "warn")
+          print(f"{r['shard']}: measured={r['ok']} findings(error={e}, warn={w})")
+          sys.exit(0 if r["ok"] else 1)
+          PY
+
+  # ── 2. 집계: 요약·인텔 문서·개선 큐(govern/ops-requests) ─────────────
+  swarm-aggregate:
+    name: "swarm-aggregate · 집계·인텔·개선 큐"
+    needs: [plan, swarm]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      OUT_DIR: out
+      ARTIFACTS_DIR: artifacts
+      PUBLISH: ${{ (github.event_name != 'workflow_dispatch') || inputs.publish }}
+      PR_LABEL: auto-govern
+      SWARM_NOTE: ${{ inputs.note }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          path: artifacts
+          pattern: swarm-*
+          merge-multiple: true
+
+      - name: Aggregate, write intel docs, open the govern PR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/swarm.py aggregate --artifacts artifacts --publish "$PUBLISH"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: swarm-report
+          path: out/
+          retention-days: 30
+          if-no-files-found: warn

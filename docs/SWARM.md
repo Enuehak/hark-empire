@@ -1,0 +1,65 @@
+# 🪳 병렬 스웜 (cockroach-swarm)
+
+20개 잡이 **동시에** 하나씩만 측정하고, 집계 잡이 그것을 한 장으로 모으는 GitHub Actions 스웜입니다.
+4시간마다(`17 */4 * * *`) 또는 손으로(`gh workflow run cockroach-swarm.yml`) 돕니다.
+
+## 하는 일
+
+| # | 샤드 | 무엇을 재는가 | 뷰포트 |
+|---|---|---|---|
+| 1–4 | `ui-desktop-*` | 첫 화면 `/`, 새 대화 `/workspace/chats/new`, 워커 현황판 `/models/workers`, 마크 `/mc/` — HTTP 상태, 로드 시간, 표식 문구, 콘솔 오류, 가로 넘침, 스크린샷 | 1440×900 |
+| 5–8 | `ui-mobile-*` | 같은 4페이지를 아이폰 뷰포트로 | 390×844 |
+| 9 | `a11y-contrast` | WCAG 텍스트 대비(4페이지 × 2뷰포트). AA 4.5:1 미달 개수와 가장 약한 문구 | 둘 다 |
+| 10 | `a11y-touch-targets` | 44px 미만 터치타깃(버튼·아이콘). 첫 화면에 보이는 것과 페이지 전체를 따로 센다 | 모바일 |
+| 11–12 | `a11y-hscroll-*` | `scrollWidth > innerWidth` — 넘치는 픽셀과 범인 요소 | 데스크톱/모바일 |
+| 13 | `perf-ttfb` | 공개 6엔드포인트 × 5회: DNS·연결·TLS·TTFB·총 시간 | – |
+| 14 | `perf-vitals` | FCP·LCP·CLS(레이아웃 흔들림) 4페이지 × 2뷰포트 | 둘 다 |
+| 15 | `quality-ruff` | `ruff` 하드오류(E9/F63/F7/F82)·스타일 권고 수, 구문 컴파일 | – |
+| 16 | `quality-pytest` | 오프라인 테스트(네트워크 불필요) | – |
+| 17 | `quality-secretscan` | 추적된 파일에서 토큰·키 패턴(값은 마스킹해서 보고), `.env`/`.pem` 추적 여부 | – |
+| 18–19 | `intel-ai-trends`, `intel-ui-patterns` | **GitHub 공개 검색 API**로 AI 에이전트·UI/접근성 저장소 트렌드 수집 → `docs/swarm-intel/` | – |
+| 20 | `probe-endpoints` | 공개 6엔드포인트 생존·JSON 형식: `/`, `/models/workers`, `/mc/`, `/models/api/conv/health`, `/models/api/unattended`, `/models/api/pulse` | – |
+
+정의는 `.github/ci/swarm-matrix.json` 한 곳에 있습니다. `lanes` 입력으로 일부만 돌릴 수 있습니다.
+
+```bash
+gh workflow run cockroach-swarm.yml -f lanes="ui-mobile,contrast,probe"
+gh workflow run cockroach-swarm.yml -f publish=false      # PR 없이 측정만
+```
+
+## 집계 (`swarm-aggregate`)
+
+1. 20개 아티팩트(`swarm-<샤드>` → `shard-<샤드>.json`)를 모아 `out/swarm-report.md`·`out/swarm-summary.json`을 만든다.
+2. 인텔 샤드 결과를 `docs/swarm-intel/<YYYYMMDD-HHMM>.md` 와 `docs/swarm-intel/latest.md` 로 합친다.
+3. **오류 등급** 결함이 있으면 `govern/ops-requests/<YYYYMMDD-HHMM>.json` 을 만든다
+   (task_runner가 실제로 실행하는 종류로만: `ui_polish` · `fleet_deep_check` · `stability_perf_audit` · `gate_report`).
+   비밀값 의심 건은 자동 큐에 넣지 않는다 — 사람이 폐기·회전해야 한다.
+4. `swarm/<stamp>` 브랜치에 그 두 파일만 커밋해 **`auto-govern` 라벨 PR**을 올린다.
+   이미 열린 `auto-govern` PR이 있으면 건너뛴다(서버 `governor_sync`가 한 번에 하나만 수거하기 때문).
+   본문·로그·아티팩트 어디에도 비밀값은 담지 않는다.
+
+## 한도와 예절
+
+- 무료 플랜 동시 잡 한도 **20**: 샤드 20개(`max-parallel: 20`) + 집계 1개(샤드가 끝난 뒤 시작). 계획 잡은 그 전에 끝난다.
+  자동 코딩 에이전트(2시간 주기)와 겹치지 않도록 4시간 주기의 분을 `17`로 밀어 두었다.
+- `fail-fast: false` — 한 샤드가 죽어도 나머지 19개는 계속 잰다.
+- `concurrency: cockroach-swarm` + `cancel-in-progress` — 같은 스웜이 두 번 겹치지 않는다.
+- **빨간불의 뜻**: 그 샤드가 *측정 자체를 못 했다*(브라우저 실행 실패, 페이지 무응답, 의존성 설치 실패).
+  측정은 됐는데 값이 나쁜 것은 빨간불이 아니라 `findings`로 남고, 집계·PR·요약이 그것을 보고한다.
+- 하는 일은 **공개 표면 GET·스크린샷과 공개 저장소 읽기**뿐이다. 로그인·쿠키·남의 AI 채팅창·한도 우회는 하지 않는다.
+- 저장소에 쓰는 것은 집계 잡의 `docs/swarm-intel/`·`govern/ops-requests/` 두 곳뿐이고, 항상 PR을 거친다.
+
+## 손으로 확인하기
+
+```bash
+# 샤드 하나를 로컬에서
+python scripts/swarm.py shard --shard ui-mobile-mc --kind ui --page /mc/ --viewport mobile
+
+# 이미 받은 샤드 결과로 집계만
+python scripts/swarm.py aggregate --artifacts artifacts --publish false
+
+# 어떤 샤드가 잡히는지
+GITHUB_OUTPUT=/dev/stdout python scripts/swarm.py plan --lanes ""
+```
+
+측정 예산(넘으면 경고): 로드 3,000ms · TTFB 1,000ms · FCP/LCP 2,500ms · CLS 0.10 · 대비 AA 4.5:1 · 터치 44px.
