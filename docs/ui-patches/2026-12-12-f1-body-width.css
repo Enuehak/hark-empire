@@ -1,0 +1,61 @@
+/* F1 본문 폭 패치 — docs/ui-patches/2026-12-12-f1-body-width.css 로 제출, tokens-unified.css 다음에 로드한다.
+ * 대상: 라이브 .jn-thread-inner(html.hark [data-testid=main-message-list] .jn-thread-inner, 실측 max-width:744px!important;padding:26px 24px 34px)와 .jn-dockwrap(실측 768px).
+ * 효과: 본문 외곽 744→960px(내부 696→912px), 컴포저 768→960px로 본문과 좌우 정렬, 중앙 정렬 유지. */
+html.hark [data-testid="main-message-list"] .jn-thread-inner,
+html.hark .jn-thread-inner{
+  box-sizing:border-box;
+  width:100%;
+  max-width:var(--col-max)!important;
+  margin-inline:auto!important;
+  padding:26px var(--col-pad) 34px!important;
+  font-family:var(--font);
+  font-size:var(--fs-body);
+  line-height:var(--lh-body);
+  color:var(--text-1);
+  overflow-wrap:anywhere;
+}
+html.hark .jn-dockwrap{
+  box-sizing:border-box;
+  width:100%;
+  max-width:var(--dock-max);
+  margin-inline:auto;
+  padding-inline:var(--col-pad);
+}
+/* 홈 히어로도 같은 컬럼 축에 맞춘다 (실측 .jn-home max-width:640px, .jn-grid 596px) */
+html.hark .jn-home{width:100%;max-width:var(--col-max)}
+html.hark .jn-grid{max-width:min(100%,calc(var(--col-max) - (var(--col-pad) * 2)))}
+/* 페이지 가로스크롤 0 보장: 넓은 자식은 컬럼 안에서만 스크롤 */
+html.hark .jn-view,html.hark .jn-main{min-width:0;overflow-x:hidden}
+html.hark .jn-thread-inner :is(pre,table){max-width:100%;overflow-x:auto}
+html.hark .jn-thread-inner :is(img,video,canvas,svg){max-width:100%;height:auto}
+/* 1440: 사이드바 264px → 메인 1176px, 컬럼 960px, 좌우 여백 각 108px (계산값) */
+/* 1920: 메인 1656px, 컬럼 960px = 화면의 50.0% (실측 전 744px=38.8%, 내부 696px=36.3%) */
+@media (max-width:1100px){
+  :root{--col-pad:20px}
+}
+@media (max-width:767px){
+  /* 390: 컬럼=화면폭, 좌우 패딩 16px → 내부 358px, 가로스크롤 0 */
+  html.hark [data-testid="main-message-list"] .jn-thread-inner,
+  html.hark .jn-thread-inner{
+    padding:18px 16px 26px!important;
+    font-size:var(--fs-body-m);
+    line-height:var(--lh-body-m);
+  }
+  html.hark .jn-dockwrap{padding-inline:12px}
+  html.hark .jn-home{max-width:100%}
+}
+/* 접근성: 포커스 링 + 터치 타깃 (실측 액션 버튼 32px, 전송 34px → 44px) */
+html.hark :is(.jn-actions button,.jn-icon,.jn-tool,.jn-send):focus-visible{
+  outline:2px solid var(--focus-ring);outline-offset:2px;
+}
+html.hark .jn-actions button{width:var(--touch-min);min-width:var(--touch-min);height:var(--touch-min);color:var(--text-2)}
+html.hark .jn-actions .lbl{color:var(--text-3);font-size:var(--fs-caption)}
+html.hark .jn-send{
+  width:var(--touch-min)!important;min-width:var(--touch-min)!important;max-width:var(--touch-min)!important;
+  height:var(--touch-min)!important;flex:0 0 var(--touch-min)!important;
+  background:linear-gradient(180deg,var(--iris),var(--live))!important;color:var(--on-accent)!important;
+}
+@media (prefers-reduced-motion:reduce){
+  html.hark .jn-view [data-message-group-index]{animation:none!important}
+  html.hark :is(.jn-actions,.jn-send,.jn-tool,.jn-icon){transition:none!important}
+}

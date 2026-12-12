@@ -1,0 +1,92 @@
+/* tokens-unified.css — jake-agent 디자인 토큰 단일화 (M4)
+ * 적용: 기존 hark-sky-17/18.css·dist/astra.min.css 보다 먼저 로드하고, F1/F9 패치는 이 파일 뒤에 로드한다.
+ * 실측 근거(2026-12-12 fetch): :root --jn-max:744px --jn-side:264px --jn-ink-3:#6d778d(대비 4.41:1, 본문 부적합), 전송 버튼 실측 그라디언트 #8fa0ff→#6d7df2 (#7c6cf7는 라이브 CSS 0건).
+ * 규칙: 이 파일 밖에서는 색상 리터럴 금지. 새 색은 여기 변수로만 추가한다. */
+:root{
+  /* 배경·표면 */
+  --ink:#070a11;
+  --veil-1:rgba(255,255,255,.026);
+  --veil-2:rgba(255,255,255,.045);
+  --veil-3:rgba(255,255,255,.07);
+  --hairline-1:rgba(255,255,255,.07);
+  --hairline-2:rgba(255,255,255,.09);
+  --hairline-3:rgba(255,255,255,.14);
+  /* 글자 (대비는 --ink 배경 기준 WCAG 계산값, token-table.md 참조) */
+  --text-1:#eef2ff;            /* 17.71:1 본문·제목 */
+  --text-2:#b7c1d6;            /* 10.95:1 보조 본문 */
+  --text-3:#7c8798;            /*  5.45:1 캡션 하한(4.5:1 이상) */
+  --text-caption:#8b96ab;      /*  6.65:1 캡션 기본 — 라이브 14회 사용색 승격 */
+  --text-4:#5a6474;            /*  3.31:1 장식·비활성 전용, 정보 전달 금지 */
+  /* 액센트 */
+  --iris:#c9d6ff;              /* 13.72:1 */
+  --live:#5b8cff;              /*  6.26:1 */
+  --mint:#34d399;              /* 10.30:1 */
+  --amber:#f5b544;             /* 10.91:1 */
+  --rose:#fb7185;              /*  7.36:1 */
+  --gold:#d9c39a;              /* 11.53:1 */
+  --on-accent:var(--ink);      /* 액센트 면 위 글자 */
+  --focus-ring:var(--live);
+  /* 레이아웃 */
+  --side-w:264px;              /* 실측 --jn-side 유지 */
+  --col-max:960px;             /* F1: 실측 744px → 960px */
+  --col-pad:24px;
+  --dock-max:960px;            /* 실측 .jn-dockwrap 768px → 본문과 정렬 */
+  --artifact-w:42%;            /* F9 데스크톱 기본 비율 */
+  --artifact-min:320px;
+  --touch-min:44px;
+  /* 반경 */
+  --r-10:10px; --r-14:14px; --r-18:18px; --r-24:24px; --r-28:28px; --r-full:999px;
+  /* 모션 */
+  --ease:cubic-bezier(.22,1,.36,1);
+  --dur-1:150ms; --dur-2:220ms; --dur-3:320ms;
+  /* 타이포 */
+  --font:"Pretendard Variable","Pretendard Std Variable",Pretendard,Inter,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono","SF Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --fs-body:16px; --lh-body:1.72;
+  --fs-body-m:15.5px; --lh-body-m:1.7;
+  --fs-caption:12px;
+  /* 그림자·스펙큘러 (실측 --jn-spec 유지) */
+  --spec:inset 0 1px 0 rgba(255,255,255,.12);
+  --shadow-panel:0 24px 64px -24px rgba(0,0,0,.72);
+  /* 레거시 변수 별칭 — 기존 규칙을 고치지 않고 단일화 (값은 위 토큰만 참조) */
+  --jn-max:var(--col-max);
+  --jn-side:var(--side-w);
+  --jn-line:var(--hairline-1);
+  --jn-line-2:var(--veil-2);
+  --jn-line-hi:var(--hairline-3);
+  --jn-spec:var(--spec);
+  --jn-ink-1:var(--text-1);
+  --jn-ink-2:var(--text-2);
+  --jn-ink-3:var(--text-caption);   /* 실측 #6d778d(4.41:1) → 6.65:1로 승격 */
+  --jn-accent:var(--iris);
+  --jn-spring:var(--ease);
+  --jn-mono:var(--font-mono);
+  --h18-ink-1:var(--text-1);
+  --h18-ink-2:var(--text-2);
+  --h18-ink-3:var(--text-caption);
+  --h18-ink-c:var(--text-caption);
+  --h18-ink-d:var(--text-3);
+  --h18-ink-e:var(--text-2);
+  --h18-rule:var(--hairline-1);
+  --h18-rule-2:var(--veil-2);
+  --h18-spec:var(--spec);
+  --h18-ease:var(--ease);
+  --h18-spring:var(--ease);
+  --h18-mono:var(--font-mono);
+  --hk-ink:var(--text-1);
+  --hk-line:var(--hairline-1);
+  --hk-ease:var(--ease);
+  --hk-a:var(--live);
+  --hk-a2:var(--iris);
+}
+/* 하드코딩 색상 교체 매핑 (라이브 실측 → 토큰)
+ * #8fa0ff→#6d7df2 전송 버튼 그라디언트 → linear-gradient(180deg,var(--iris),var(--live))  [F6 동시 해소]
+ * #6d778d(16회) → var(--text-caption)   #8b96ab(14회) → var(--text-caption)
+ * #93a0b8 액션 아이콘 → var(--text-2)   #7b8698 라벨 → var(--text-3)
+ * #4fe0b0 → var(--mint)   #f4f6fb/#e9eefa/#eef2fb → var(--text-1)
+ * #a6b0c3 → var(--text-2)  #080b13 → var(--ink)  #7c6cf7 → 라이브 0건, 발견 시 var(--live)
+ * rgba(255,255,255,.075) → var(--hairline-1)  rgba(255,255,255,.045) → var(--veil-2)
+ * rgba(255,255,255,.14) → var(--hairline-3)   cubic-bezier(.16,1,.3,1) → var(--ease) */
+@media (prefers-reduced-motion:reduce){
+  :root{--dur-1:0ms;--dur-2:0ms;--dur-3:0ms}
+}
