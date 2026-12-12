@@ -1,0 +1,436 @@
+{
+ "kind": "ui-audit",
+ "base": "https://jakebot.v6.army",
+ "viewports": [
+  "desktop",
+  "mobile"
+ ],
+ "started": "2026-12-12T02:55:58Z",
+ "finished": "2026-12-12T02:57:51Z",
+ "score": 63,
+ "passed": false,
+ "checks": [
+  {
+   "code": "http_home",
+   "ok": false,
+   "points": 10,
+   "detail": "GET / -> 200 in 3570ms (marker 'DeerFlow' missing)"
+  },
+  {
+   "code": "latency_home",
+   "ok": false,
+   "points": 2,
+   "detail": "/ 3570ms"
+  },
+  {
+   "code": "http_chat",
+   "ok": false,
+   "points": 10,
+   "detail": "GET /workspace/chats/new -> 200 in 3858ms (marker 'DeerFlow' missing)"
+  },
+  {
+   "code": "latency_chat",
+   "ok": false,
+   "points": 2,
+   "detail": "/workspace/chats/new 3858ms"
+  },
+  {
+   "code": "http_workers",
+   "ok": true,
+   "points": 10,
+   "detail": "GET /models/workers -> 200 in 9978ms"
+  },
+  {
+   "code": "latency_workers",
+   "ok": false,
+   "points": 2,
+   "detail": "/models/workers 9978ms"
+  },
+  {
+   "code": "http_mc",
+   "ok": true,
+   "points": 10,
+   "detail": "GET /mc/ -> 200 in 3206ms"
+  },
+  {
+   "code": "latency_mc",
+   "ok": false,
+   "points": 2,
+   "detail": "/mc/ 3206ms"
+  },
+  {
+   "code": "hscroll_home_desktop",
+   "ok": true,
+   "points": 2,
+   "detail": "/ desktop overflow 0px"
+  },
+  {
+   "code": "console_clean_home_desktop",
+   "ok": true,
+   "points": 3,
+   "detail": "0 console errors"
+  },
+  {
+   "code": "hscroll_home_mobile",
+   "ok": true,
+   "points": 2,
+   "detail": "/ mobile overflow 0px"
+  },
+  {
+   "code": "console_clean_home_mobile",
+   "ok": true,
+   "points": 3,
+   "detail": "0 console errors"
+  },
+  {
+   "code": "hscroll_chat_desktop",
+   "ok": true,
+   "points": 2,
+   "detail": "/workspace/chats/new desktop overflow 0px"
+  },
+  {
+   "code": "caption_contrast_desktop",
+   "ok": false,
+   "points": 6,
+   "detail": "min text contrast 3.68:1 (아직 대화가 없어요.)"
+  },
+  {
+   "code": "console_clean_chat_desktop",
+   "ok": true,
+   "points": 3,
+   "detail": "0 console errors"
+  },
+  {
+   "code": "hscroll_chat_mobile",
+   "ok": true,
+   "points": 2,
+   "detail": "/workspace/chats/new mobile overflow 0px"
+  },
+  {
+   "code": "caption_contrast_mobile",
+   "ok": false,
+   "points": 6,
+   "detail": "min text contrast 4.48:1 (도구 2)"
+  },
+  {
+   "code": "console_clean_chat_mobile",
+   "ok": true,
+   "points": 3,
+   "detail": "0 console errors"
+  },
+  {
+   "code": "hscroll_workers_desktop",
+   "ok": true,
+   "points": 2,
+   "detail": "/models/workers desktop overflow 0px"
+  },
+  {
+   "code": "console_clean_workers_desktop",
+   "ok": true,
+   "points": 3,
+   "detail": "0 console errors"
+  },
+  {
+   "code": "hscroll_workers_mobile",
+   "ok": true,
+   "points": 2,
+   "detail": "/models/workers mobile overflow 0px"
+  },
+  {
+   "code": "console_clean_workers_mobile",
+   "ok": true,
+   "points": 3,
+   "detail": "0 console errors"
+  },
+  {
+   "code": "hscroll_mc_desktop",
+   "ok": true,
+   "points": 2,
+   "detail": "/mc/ desktop overflow 0px"
+  },
+  {
+   "code": "console_clean_mc_desktop",
+   "ok": true,
+   "points": 3,
+   "detail": "0 console errors"
+  },
+  {
+   "code": "hscroll_mc_mobile",
+   "ok": true,
+   "points": 2,
+   "detail": "/mc/ mobile overflow 0px"
+  },
+  {
+   "code": "console_clean_mc_mobile",
+   "ok": true,
+   "points": 3,
+   "detail": "0 console errors"
+  },
+  {
+   "code": "screenshots",
+   "ok": true,
+   "points": 8,
+   "detail": "9 screenshots"
+  }
+ ],
+ "issues": [
+  "/: HTTP 200, expected marker 'DeerFlow'",
+  "/: 3570ms response, over the 3000ms budget",
+  "/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'",
+  "/workspace/chats/new: 3858ms response, over the 3000ms budget",
+  "/models/workers: 9978ms response, over the 3000ms budget",
+  "/mc/: 3206ms response, over the 3000ms budget",
+  "chat (desktop): text contrast 3.68:1 for '아직 대화가 없어요.' (AA needs 4.6:1)",
+  "chat (mobile): text contrast 4.48:1 for '도구 2' (AA needs 4.6:1)"
+ ],
+ "browser_error": "",
+ "pages": [
+  {
+   "label": "home",
+   "path": "/",
+   "http": {
+    "status": 200,
+    "ms": 3570,
+    "marker": "DeerFlow",
+    "error": ""
+   },
+   "browser": {
+    "desktop": {
+     "label": "home",
+     "path": "/",
+     "viewport": "desktop",
+     "url": "https://jakebot.v6.army/",
+     "status": 200,
+     "load_ms": 10947,
+     "title": "Jake · 개인 에이전트",
+     "overflow": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "overflow": 0,
+      "culprits": []
+     },
+     "shot": "home-desktop.png",
+     "console_errors": []
+    },
+    "mobile": {
+     "label": "home",
+     "path": "/",
+     "viewport": "mobile",
+     "url": "https://jakebot.v6.army/",
+     "status": 200,
+     "load_ms": 9046,
+     "title": "Jake · 개인 에이전트",
+     "overflow": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflow": 0,
+      "culprits": [
+       "aside.jn-side",
+       "div.jn-brand",
+       "span.jn-mark",
+       "span.jn-word"
+      ]
+     },
+     "shot": "home-mobile.png",
+     "console_errors": []
+    }
+   }
+  },
+  {
+   "label": "chat",
+   "path": "/workspace/chats/new",
+   "http": {
+    "status": 200,
+    "ms": 3858,
+    "marker": "DeerFlow",
+    "error": ""
+   },
+   "browser": {
+    "desktop": {
+     "label": "chat",
+     "path": "/workspace/chats/new",
+     "viewport": "desktop",
+     "url": "https://jakebot.v6.army/workspace/chats/new",
+     "status": 200,
+     "load_ms": 7828,
+     "title": "Jake · 개인 에이전트",
+     "overflow": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "overflow": 0,
+      "culprits": []
+     },
+     "shot": "chat-desktop.png",
+     "dock": {
+      "dock": false,
+      "header": 0,
+      "steer": 0,
+      "form": 0,
+      "actions": 0,
+      "steerform": 0,
+      "offscreen": false
+     },
+     "contrast": {
+      "min": 3.68,
+      "worst": "아직 대화가 없어요."
+     },
+     "console_errors": []
+    },
+    "mobile": {
+     "label": "chat",
+     "path": "/workspace/chats/new",
+     "viewport": "mobile",
+     "url": "https://jakebot.v6.army/workspace/chats/new",
+     "status": 200,
+     "load_ms": 8741,
+     "title": "Jake · 개인 에이전트",
+     "overflow": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflow": 0,
+      "culprits": [
+       "aside.jn-side",
+       "div.jn-brand",
+       "span.jn-mark",
+       "span.jn-word"
+      ]
+     },
+     "shot": "chat-mobile.png",
+     "thread": "/workspace/chats/cc5a23ed-cfa4-4835-9c85-9be54aca294d",
+     "dock": {
+      "dock": false,
+      "header": 0,
+      "steer": 0,
+      "form": 0,
+      "actions": 0,
+      "steerform": 0,
+      "offscreen": false
+     },
+     "contrast": {
+      "min": 4.48,
+      "worst": "도구 2"
+     },
+     "console_errors": []
+    }
+   }
+  },
+  {
+   "label": "workers",
+   "path": "/models/workers",
+   "http": {
+    "status": 200,
+    "ms": 9978,
+    "marker": "Worker",
+    "error": ""
+   },
+   "browser": {
+    "desktop": {
+     "label": "workers",
+     "path": "/models/workers",
+     "viewport": "desktop",
+     "url": "https://jakebot.v6.army/models/workers",
+     "status": 200,
+     "load_ms": 6760,
+     "title": "Workers · jake-agent",
+     "overflow": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "overflow": 0,
+      "culprits": [
+       "table.",
+       "tbody.",
+       "tr.",
+       "th."
+      ]
+     },
+     "shot": "workers-desktop.png",
+     "console_errors": []
+    },
+    "mobile": {
+     "label": "workers",
+     "path": "/models/workers",
+     "viewport": "mobile",
+     "url": "https://jakebot.v6.army/models/workers",
+     "status": 200,
+     "load_ms": 6999,
+     "title": "Workers · jake-agent",
+     "overflow": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflow": 0,
+      "culprits": [
+       "table.",
+       "tbody.",
+       "tr.",
+       "th."
+      ]
+     },
+     "shot": "workers-mobile.png",
+     "console_errors": []
+    }
+   }
+  },
+  {
+   "label": "mc",
+   "path": "/mc/",
+   "http": {
+    "status": 200,
+    "ms": 3206,
+    "marker": "LIVE",
+    "error": ""
+   },
+   "browser": {
+    "desktop": {
+     "label": "mc",
+     "path": "/mc/",
+     "viewport": "desktop",
+     "url": "https://jakebot.v6.army/mc/",
+     "status": 200,
+     "load_ms": 12376,
+     "title": "⛏️ LIVE · 마크 라이브 스튜디오",
+     "overflow": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "overflow": 0,
+      "culprits": []
+     },
+     "shot": "mc-desktop.png",
+     "console_errors": []
+    },
+    "mobile": {
+     "label": "mc",
+     "path": "/mc/",
+     "viewport": "mobile",
+     "url": "https://jakebot.v6.army/mc/",
+     "status": 200,
+     "load_ms": 15473,
+     "title": "⛏️ LIVE · 마크 라이브 스튜디오",
+     "overflow": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflow": 0,
+      "culprits": [
+       "button.",
+       "button.",
+       "button.",
+       "button."
+      ]
+     },
+     "shot": "mc-mobile.png",
+     "console_errors": []
+    }
+   }
+  }
+ ],
+ "screenshots": [
+  "chat-desktop.png",
+  "chat-mobile.png",
+  "chat-thread-mobile.png",
+  "home-desktop.png",
+  "home-mobile.png",
+  "mc-desktop.png",
+  "mc-mobile.png",
+  "workers-desktop.png",
+  "workers-mobile.png"
+ ]
+}

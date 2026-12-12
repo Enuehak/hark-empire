@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "source": "external-agent-audit-fleet (Manus 2.0 Lite + Freebuff, 2026-12-12)",
+ "generated": "2026-12-12T12:00:00+09:00",
+ "median": 63,
+ "panel": 2,
+ "actions": [
+  {
+   "kind": "ui_polish",
+   "title": "[외부 감사] 워커 현황판 CLS 0.50/1.03 → 0.10 미만, 차단 배지 대비 1.49:1 → 4.6:1 이상",
+   "prompt": "두 외부 에이전트(Manus 2.0 Lite, Freebuff)가 2026-12-12 11:52~12:00 KST에 https://jakebot.v6.army 를 데스크톱 1440x900·모바일 390x844 로 열어 실측한 결함입니다. 기존 디자인·동작 토대는 유지하고, 고친 뒤 jakebot의 마틸다 100점 게이트와 저장소 UI 감사를 통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n- /models/workers CLS: 데스크톱 0.5362(Manus)·0.4984(Freebuff), 모바일 1.0276·0.626~1.229 → 자리표시자가 늦게 도착한 카드 높이로 바뀌며 아래 요소가 밀린다. 카드별 min-height 예약(#totals 236/586, #hubCard 366/718, #autoBoard 524/647, #slotsCard 616/1404, #alexaCard 192/373, #wd 266/399 px, 641px 기준 분기)로 Freebuff가 데스크톱 0.0035·모바일 0.1399까지 내렸고, 남은 0.14는 #autoBoard 렌더 순서 수정이 필요하다. 목표 0.10 미만.\n- '차단' 배지 대비 1.49:1: .st.warn 규칙이 없어 범용 .warn{background:var(--warn)} 앰버 배경 + 밝은 회색 글자가 됐다. .st.warn{background:rgba(245,184,75,.14);color:var(--warn)} 로 9.29:1.\n- 채팅 대비: '아직 대화가 없어요.' 3.68:1, 모바일 '도구 2' 4.48:1 → 본문색 #b7c1d6 로 4.6:1 이상.\n- 모바일 MC 빠른 명령 칩: 컨테이너 354px·콘텐츠 653px·flex-wrap:nowrap·overflow-x:auto 로 후반 칩이 잘린다 → flex-wrap:wrap, overflow:visible, 칩 min-height 44px.\n- 44px 미만 조작 대상: 모바일 헤더 아이콘 32x32, 워커 표 링크 15px(79.2x24), MC 상단 버튼 27~32px → pointer:coarse 에서 hit area 44px.\n- 홈 부제가 390px 에서 단어 중간('정리합/니다.')에서 끊긴다 → max-width:26ch(201px) + 음절 단위 개행 허용.\n- MC 라이브 스냅샷 /mc/live/snapshot.jpg 요청 실패(데스크톱 3회, 모바일 5회) → 실패 시 고정 placeholder, 재시도 폭주 금지.\n- 응답 예산: / 3570ms, 새 대화 3858ms, 워커 9978ms, MC 3206ms(3초 예산 초과), 홈 FCP 6408/7000ms.\n\n측정 원본: docs/ui-fix-2026-12-12.md, docs/ui-audit-2026-12-12/{ui-report,extra-report}.json, docs/ui-audit-2026-12-12-freebuff.md",
+   "median": 63,
+   "votes": 2
+  }
+ ]
+}
