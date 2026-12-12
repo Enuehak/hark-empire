@@ -971,8 +971,9 @@ def aggregate(artifacts: Path, publish: bool) -> int:
         metric = s.get("metrics") or {}
         head = next((f"{k}={v}" for k, v in metric.items()
                      if k in ("up_of", "up", "min_contrast", "worst_overflow_px",
-                              "hard_errors", "passed", "ttfb_median_ms", "cls_median",
-                              "under_44px_total", "repos", "hard")), "")
+                              "hard_errors", "hard", "passed", "ttfb_median_ms", "cls_max",
+                              "under_44px_in_viewport", "repos", "load_ms", "status",
+                              "latency_median_ms", "findings", "endpoints")), "")
         lines.append(f"| `{s['shard']}` | {s.get('kind')} | "
                      f"{'✅' if s.get('ok') else '⛔'} | {head} | "
                      f"{sum(1 for f in fs if f['severity'] == 'error')} | "
