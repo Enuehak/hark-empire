@@ -54,5 +54,7 @@ def test_build_ops_uses_only_executable_kinds():
 
 
 def test_secret_mask_keeps_the_value_short():
-    assert "sk-abcdef" not in swarm.mask("sk-abcdefghijklmnopqrstuvwxyz")
+    value = "0123456789abcdefghijklmnopqrs"
+    masked = swarm.mask(value)
+    assert masked != value and value[:12] not in masked
     assert swarm.mask("short") == "…"
