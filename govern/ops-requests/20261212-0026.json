@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "source": "blind-audit-panel",
+ "generated": "2026-12-12T00:26:07Z",
+ "median": 60,
+ "panel": 1,
+ "actions": [
+  {
+   "kind": "ui_polish",
+   "title": "[감사] 이종 AI 1종 중앙값 60점 — 감점 2건 정리",
+   "prompt": "블라인드 이종 AI 감사 패널(중앙값 60/100)이 실측으로 지적한 항목입니다. 기존 디자인·동작 토대는 유지하고, 고친 뒤 jake-agent의 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n- 기억 회수 회귀 실패: memory_recall이 실패했고 PROJECT-CONTEXT 회수에 실패했습니다. → PROJECT-CONTEXT 저장 및 회수 경로를 점검해 회귀 테스트를 통과시키세요.\n- 도구 실행 회귀 실패: tool_execution이 실패했고 도구 실행 증거가 없습니다. → 도구 실행 경로를 점검해 회귀 평가에서 실행 증거가 확인되도록 수정하세요.\n\n측정 원본: {\"desktop\": {\"score\": 100, \"passed\": true, \"issues\": [], \"console_errors\": 0}, \"mobile\": {\"score\": 100, \"passed\": true, \"issues\": [], \"console_errors\": 0}}",
+   "median": 60,
+   "votes": 1
+  }
+ ]
+}
