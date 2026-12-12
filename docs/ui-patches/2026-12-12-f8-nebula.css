@@ -1,0 +1,47 @@
+/* F8 성운 캔버스 대비 보장 — docs/ui-patches/2026-12-12-f8-nebula.css 로 제출, tokens-unified.css 다음에 로드한다.
+ * 실측: #jn-bg{position:fixed;inset:0;z-index:0;opacity:.72}, .jn-app z-index:1, .jn-main::before 어두운 그라데이션.
+ * 최악 조건 계산(캔버스 픽셀을 순백으로 가정): opacity .38 + 본문 스크림 68% 적용 시 배경 약 rgb(37,40,46),
+ * --text-2 대비 8.18:1, --text-caption 대비 4.97:1로 본문·캡션 모두 4.5:1 이상. 실제 성운 픽셀은 순백보다 어두워 더 유리하다. */
+html.hark #jn-bg{
+  position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;
+  opacity:.38;filter:saturate(.92) brightness(.82);
+}
+html.hark .jn-app{position:relative;z-index:1;background:transparent}
+html.hark .jn-main{position:relative;isolation:isolate;min-width:0}
+html.hark .jn-main::before{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(180deg,
+    color-mix(in srgb,var(--ink) 62%,transparent) 0%,
+    color-mix(in srgb,var(--ink) 68%,transparent) 46%,
+    color-mix(in srgb,var(--ink) 78%,transparent) 82%,
+    color-mix(in srgb,var(--ink) 92%,transparent) 100%);
+}
+html.hark .jn-main>*{position:relative;z-index:1}
+html.hark .jn-main>.jn-top{z-index:30}
+html.hark .jn-main>.jn-dockwrap{z-index:20}
+html.hark body{color:var(--text-1)}
+html.hark :is(.jn-thread-inner,.jn-home){color:var(--text-1)}
+html.hark :is(.jn-meta,.jn-card .dsc,.jn-hero-sub){color:var(--text-caption)}
+html.hark .jn-hero-sub{color:var(--text-2)}
+html.hark :is(.jn-task,.jn-toolcard .not-prose,.jn-card){
+  background:linear-gradient(180deg,color-mix(in srgb,var(--ink) 88%,transparent),color-mix(in srgb,var(--ink) 94%,transparent));
+}
+@media (max-width:767px){
+  /* 모바일은 성능과 대비를 우선해 캔버스를 더 낮춘다. 정지 제어는 JS/서버 렌더 루프가 맡고, 여기서는 표시 강도만 제한한다. */
+  html.hark #jn-bg{opacity:.24;filter:saturate(.85) brightness(.78)}
+  html.hark .jn-main::before{
+    background:linear-gradient(180deg,
+      color-mix(in srgb,var(--ink) 72%,transparent) 0%,
+      color-mix(in srgb,var(--ink) 82%,transparent) 58%,
+      color-mix(in srgb,var(--ink) 94%,transparent) 100%);
+  }
+}
+@media (prefers-reduced-motion:reduce){
+  /* CSS만으로 canvas 렌더 루프를 멈출 수는 없으므로 숨겨 움직임과 대비 저하를 함께 제거한다. */
+  html.hark #jn-bg{display:none!important}
+  html.hark .jn-main::before{background:var(--ink)}
+}
+@media (forced-colors:active){
+  html.hark #jn-bg{display:none!important}
+  html.hark .jn-main::before{background:Canvas}
+}

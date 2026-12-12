@@ -1,0 +1,46 @@
+{
+  "id": "ui-2026-12-12-f6-accent-unify",
+  "title": "F6 액센트 5계열을 역할 토큰 체계로 단일화",
+  "defect": "F6",
+  "target_path": "docs/ui-patches/2026-12-12-f6-accent-unify.css",
+  "patch_file": [
+    "docs/ui-patches/2026-12-12-f6-accent-unify.css"
+  ],
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css"
+  ],
+  "measured_before": {
+    "send_button": "linear-gradient #8fa0ff→#6d7df2",
+    "accent_vars": "--jn-accent #8fa2ff, --hk-a #7c8cff, --hk-a2 #a78bfa",
+    "families": "인디고·바이올렛·민트(#4fe0b0/#6fe3c2)·앰버(#f5b84b)·로즈(#ff6b6b) 5계열",
+    "not_present": "#7c6cf7 라이브 0건"
+  },
+  "expected_metrics": {
+    "accent_roles": {
+      "iris": "브랜드/제목 13.72:1",
+      "live": "주요 행동·링크·포커스·진행 6.26:1",
+      "mint": "완료/정상 10.30:1",
+      "amber": "대기/주의 10.91:1",
+      "rose": "실패/삭제 7.36:1",
+      "gold": "희소 강조 11.53:1"
+    },
+    "send_button": "linear-gradient(var(--iris),var(--live)), 글자 var(--on-accent)",
+    "hardcoded_hex_in_patch_body": 0,
+    "legacy_vars": "--jn-accent/--hk-a=var(--live), --hk-a2=var(--iris)"
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 본문 0건 목표, 제출 전 grep 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록"
+  ],
+  "accessibility": {
+    "aria": "색상만으로 상태 전달 금지, F5 텍스트 라벨 병행",
+    "contrast": "모든 액센트 텍스트 ink 배경 6.26:1 이상",
+    "focus": "전역 :focus-visible 2px var(--focus-ring)",
+    "keyboard": "기존 탭 순서 유지",
+    "prefers_reduced_motion": "전환·펄스 정지, 성운은 F8에서 숨김",
+    "touch_target": "44px 이상"
+  }
+}

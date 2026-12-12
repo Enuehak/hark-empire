@@ -1,0 +1,33 @@
+/* F5 상태 라벨 단일화 — docs/ui-patches/2026-12-12-f5-status-label.css 로 제출, tokens-unified.css와 2026-12-12-f5-status-label.js와 함께 로드한다.
+ * 대상: 실측 .jn-task .tc-state, [data-testid="run-duration"], .jn-toolcard .jn-trigger .st, .jn-meta.
+ * 효과: 상태 문구는 카드당 한 곳(.tc-state 또는 도구 카드 헤더 .st)만 보이고, duration pill은 실제 소요 시간일 때만 보인다. */
+html.hark .jn-task .tc-state{
+  display:inline-flex!important;align-items:center;min-height:24px;padding:4px 8px;
+  border:1px solid var(--hairline-2);border-radius:var(--r-full);background:var(--veil-1);
+  color:var(--text-caption);font:600 var(--fs-caption)/1 var(--font-mono);letter-spacing:.02em;white-space:nowrap;
+}
+html.hark .jn-task[data-jn-status="done"] .tc-state{color:var(--mint);border-color:color-mix(in srgb,var(--mint) 38%,transparent);background:color-mix(in srgb,var(--mint) 9%,transparent)}
+html.hark .jn-task[data-jn-status="running"] .tc-state{color:var(--live);border-color:color-mix(in srgb,var(--live) 42%,transparent);background:color-mix(in srgb,var(--live) 10%,transparent)}
+html.hark .jn-task[data-jn-status="waiting"] .tc-state{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 42%,transparent);background:color-mix(in srgb,var(--amber) 10%,transparent)}
+html.hark .jn-task[data-jn-status="failed"] .tc-state{color:var(--rose);border-color:color-mix(in srgb,var(--rose) 42%,transparent);background:color-mix(in srgb,var(--rose) 10%,transparent)}
+html.hark .jn-task .tc-ic{color:var(--iris);border-color:color-mix(in srgb,var(--live) 34%,transparent);background:color-mix(in srgb,var(--live) 12%,transparent)}
+html.hark .jn-task[data-jn-status="done"] .tc-ic{color:var(--mint);border-color:color-mix(in srgb,var(--mint) 34%,transparent);background:color-mix(in srgb,var(--mint) 10%,transparent)}
+html.hark .jn-task[data-jn-status="waiting"] .tc-ic{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 34%,transparent);background:color-mix(in srgb,var(--amber) 10%,transparent)}
+html.hark .jn-task[data-jn-status="failed"] .tc-ic{color:var(--rose);border-color:color-mix(in srgb,var(--rose) 34%,transparent);background:color-mix(in srgb,var(--rose) 10%,transparent)}
+html.hark [data-testid="run-duration"][data-jn-duration-empty="true"],
+html.hark .jn-meta[data-jn-meta-duplicate="true"]{display:none!important}
+html.hark .jn-toolcard .jn-trigger{min-height:var(--touch-min)}
+html.hark .jn-toolcard .jn-trigger .st{color:var(--mint);font-size:var(--fs-caption)}
+html.hark .jn-toolcard[data-jn-status="running"] .jn-trigger .st{color:var(--live)}
+html.hark .jn-toolcard[data-jn-status="waiting"] .jn-trigger .st{color:var(--amber)}
+html.hark .jn-toolcard[data-jn-status="failed"] .jn-trigger .st{color:var(--rose)}
+html.hark .jn-status-live{
+  position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;
+  overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important;
+}
+html.hark .jn-task:focus-visible,
+html.hark .jn-toolcard .jn-trigger:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){
+  html.hark .jn-task .tc-pulse{animation:none!important}
+  html.hark :is(.jn-task,.jn-toolcard .jn-trigger){transition:none!important}
+}

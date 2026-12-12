@@ -1,0 +1,48 @@
+{
+  "id": "ui-2026-12-12-f8-nebula",
+  "title": "F8 성운 캔버스 opacity·스크림으로 본문 대비 보장",
+  "defect": "F8",
+  "target_path": "docs/ui-patches/2026-12-12-f8-nebula.css",
+  "patch_file": [
+    "docs/ui-patches/2026-12-12-f8-nebula.css"
+  ],
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css"
+  ],
+  "measured_before": {
+    "canvas": "#jn-bg position:fixed, z-index:0, opacity:.72",
+    "body_text": "--jn-ink-1 #f4f6fb, 보조 #a6b0c3 대비 9.07:1 (ink 배경)",
+    "risk": "밝은 성운 구간에서는 유효 배경이 밝아져 캡션 대비 저하 가능"
+  },
+  "expected_metrics": {
+    "canvas_opacity": {
+      "desktop": 0.38,
+      "mobile": 0.24,
+      "before": 0.72
+    },
+    "scrim": "본문 뒤 ink 62~92% 그라데이션, 모바일 72~94%",
+    "worst_case": {
+      "assumption": "캔버스 픽셀 순백, opacity .38 + 스크림 68%",
+      "effective_bg": "약 rgb(37,40,46)",
+      "text_2_contrast": "8.18:1",
+      "caption_contrast": "4.97:1"
+    },
+    "reduced_motion": "캔버스 숨김, 스크림을 ink 단색으로 교체",
+    "forced_colors": "캔버스 숨김, Canvas 배경"
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 본문 0건 목표, 제출 전 grep 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록"
+  ],
+  "accessibility": {
+    "aria": "캔버스 aria-hidden=true 유지, pointer-events:none",
+    "contrast": "최악 조건 계산에서도 캡션 4.97:1, 본문 8.18:1 이상",
+    "focus": "포커스 링은 스크림 위 z-index 1 영역에 표시",
+    "keyboard": "키보드 동작 변경 없음",
+    "prefers_reduced_motion": "전환·펄스 정지, 성운은 F8에서 숨김",
+    "touch_target": "해당 없음"
+  }
+}

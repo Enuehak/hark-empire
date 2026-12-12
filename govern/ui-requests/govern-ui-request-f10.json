@@ -1,0 +1,66 @@
+{
+  "id": "ui-2026-12-12-f10-header",
+  "title": "F10 헤더 이름변경·공유·삭제·아티팩트 토글과 모바일 오버플로 메뉴",
+  "defect": "F10",
+  "target_path": "docs/ui-patches/2026-12-12-f10-header.js",
+  "patch_file": [
+    "docs/ui-patches/2026-12-12-f10-header.css",
+    "docs/ui-patches/2026-12-12-f10-header.js"
+  ],
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css",
+    "docs/ui-patches/2026-12-12-f9-artifact-split.css",
+    "docs/ui-patches/2026-12-12-f9-artifact-split.js"
+  ],
+  "measured_before": {
+    "header_actions": [
+      "#livePill",
+      "#scrollBtn(기본 숨김)",
+      "#exportBtn",
+      "#cmdBtn"
+    ],
+    "always_visible": 3,
+    "missing": [
+      "이름변경",
+      "공유",
+      "삭제",
+      "아티팩트 토글"
+    ],
+    "title": "#threadTitle flex:1, ellipsis"
+  },
+  "expected_metrics": {
+    "desktop_actions_added": 4,
+    "mobile_visible_added": "아티팩트 토글 + 오버플로 메뉴",
+    "overflow_menu_items": [
+      "이름변경",
+      "공유",
+      "Markdown 내보내기",
+      "퀵액션 팔레트",
+      "삭제"
+    ],
+    "touch_target_px": 44,
+    "artifact_toggle": "JakeArtifact.open/close 연동, aria-pressed 동기화",
+    "integration_hooks": [
+      "window.JakeThread.rename/delete/share",
+      "jake:thread-rename/delete/share 이벤트"
+    ],
+    "delete_without_hook": "실행하지 않고 통합 필요 알림 (가짜 성공 금지)"
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 본문 0건 목표, 제출 전 grep 첨부",
+    "node --check docs/ui-patches/2026-12-12-f10-header.js 통과 로그 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록",
+    "통합 확인: JakeThread 훅 또는 이벤트 구독이 서버 저장 경로와 연결됐는지 적용 후 확인"
+  ],
+  "accessibility": {
+    "aria": "모든 버튼 aria-label, 아티팩트 aria-pressed, 메뉴 aria-haspopup/expanded/controls, 결과 role=status",
+    "contrast": "아이콘 text-2 10.95:1, 삭제 rose 7.36:1, 활성 iris 13.72:1",
+    "focus": "버튼·메뉴 항목 :focus-visible 2px, 메뉴 닫을 때 오버플로 버튼으로 포커스 복원",
+    "keyboard": "메뉴 ArrowUp/Down·Home·End·Esc·Tab, 버튼 Enter/Space",
+    "prefers_reduced_motion": "전환·펄스 정지, 성운은 F8에서 숨김",
+    "touch_target": "44px 이상"
+  }
+}

@@ -1,0 +1,49 @@
+/* F7 히어로 세로 사용률 개선 — docs/ui-patches/2026-12-12-f7-hero.css 로 제출, tokens-unified.css·F1 다음에 로드한다.
+ * 실측: .jn-view.is-home{padding:8px 20px 20px}, .jn-home{max-width:640px}, 제목 42px/1.1, .jn-grid{max-width:596px;margin-top:30px;gap:10px}, 카드 66px.
+ * 계산: 1440x900 뷰 높이 약 738px(900-헤더52-컴포저 약110), 콘텐츠 약 260px=35.2% → 약 315px=42.7%.
+ * 계산: 390x844 뷰 높이 약 676px(844-헤더56-컴포저 약112), 콘텐츠 약 345px=49.9%(기존 헤더48·컴포저104 기준) → 약 407px=60.2%. 렌더 실측은 적용 후 필요하다. */
+html.hark .jn-view.is-home{
+  align-items:center;justify-content:center;overflow-y:auto;overflow-x:hidden;
+  padding:24px 24px 28px;scrollbar-gutter:stable;
+}
+html.hark .jn-home{
+  width:100%;max-width:880px;margin-inline:auto;gap:0;
+}
+html.hark .jn-hero-title{max-width:100%;text-align:center}
+html.hark .jn-home .animate-aurora{
+  font-size:48px!important;line-height:1.08!important;letter-spacing:-.025em!important;
+  background-image:linear-gradient(132deg,var(--text-1) 0%,var(--iris) 58%,var(--live) 100%)!important;
+  -webkit-background-clip:text!important;background-clip:text!important;color:transparent;
+}
+html.hark .jn-hero-sub{
+  margin:16px 0 0;color:var(--text-2);font-size:16px;line-height:1.6;text-align:center;
+}
+html.hark .jn-grid{
+  width:100%;max-width:840px;margin-top:28px;gap:12px;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+html.hark .jn-grid .jn-card{
+  box-sizing:border-box;width:100%;height:88px;min-height:88px;padding:16px 18px;gap:14px;
+  align-items:center;border-radius:var(--r-18);border-color:var(--hairline-2);
+  background:linear-gradient(180deg,var(--veil-2),var(--veil-1));box-shadow:var(--spec),var(--shadow-panel);
+  transition:transform var(--dur-2) var(--ease),border-color var(--dur-2) var(--ease),background var(--dur-2) var(--ease);
+}
+html.hark .jn-grid .jn-card:hover{transform:translateY(-2px);border-color:var(--hairline-3);background:linear-gradient(180deg,var(--veil-3),var(--veil-1))}
+html.hark .jn-grid .jn-card:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
+html.hark .jn-card .ic{width:40px;height:40px;border-radius:var(--r-14);color:var(--iris)}
+html.hark .jn-card .ic svg{width:18px;height:18px}
+html.hark .jn-card .ttl{color:var(--text-1);font-size:15px;line-height:1.35}
+html.hark .jn-card .dsc{color:var(--text-caption);font-size:13px;line-height:1.5}
+@media (max-width:767px){
+  html.hark .jn-view.is-home{justify-content:flex-start;padding:20px 16px 24px}
+  html.hark .jn-home{max-width:100%}
+  html.hark .jn-home .animate-aurora{font-size:32px!important;line-height:1.14!important}
+  html.hark .jn-hero-sub{margin-top:12px;font-size:15px;line-height:1.55}
+  html.hark .jn-grid{grid-template-columns:1fr;max-width:100%;margin-top:20px;gap:10px}
+  html.hark .jn-grid .jn-card{height:72px;min-height:72px;padding:12px 14px;border-radius:var(--r-14)}
+  html.hark .jn-card .ic{width:36px;height:36px}
+}
+@media (prefers-reduced-motion:reduce){
+  html.hark .jn-grid .jn-card{animation:none!important;transition:none!important}
+  html.hark .jn-grid .jn-card:hover{transform:none}
+}

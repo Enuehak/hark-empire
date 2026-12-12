@@ -1,0 +1,63 @@
+/* F6 액센트 단일화 — docs/ui-patches/2026-12-12-f6-accent-unify.css 로 제출, tokens-unified.css 다음에 로드한다.
+ * 실측: 전송 #8fa0ff→#6d7df2, --jn-accent #8fa2ff, --hk-a #7c8cff, --hk-a2 #a78bfa, 민트 #4fe0b0/#6fe3c2, 앰버 #f5b84b, 로즈 #ff6b6b가 혼용됐다. #7c6cf7은 라이브 0건이다.
+ * 역할 체계: iris=브랜드/제목, live=주요 행동·링크·포커스·진행, mint=완료/정상, amber=대기/주의, rose=실패/삭제, gold=희소 강조. 본문에는 색상 리터럴을 쓰지 않는다. */
+html.hark{
+  --jn-accent:var(--live);
+  --hk-a:var(--live);
+  --hk-a2:var(--iris);
+  --accent-soft:color-mix(in srgb,var(--live) 14%,transparent);
+  --accent-soft-strong:color-mix(in srgb,var(--live) 22%,transparent);
+  --mint-soft:color-mix(in srgb,var(--mint) 12%,transparent);
+  --amber-soft:color-mix(in srgb,var(--amber) 12%,transparent);
+  --rose-soft:color-mix(in srgb,var(--rose) 12%,transparent);
+}
+html.hark ::selection{background:color-mix(in srgb,var(--live) 38%,transparent);color:var(--text-1)}
+html.hark :is(a,.jn-thread-inner a){color:var(--iris);text-decoration-color:color-mix(in srgb,var(--live) 55%,transparent)}
+html.hark :is(a,.jn-thread-inner a):hover{color:var(--text-1);text-decoration-color:var(--live)}
+html.hark :is(button,a,input,textarea,select,[tabindex]):focus-visible{
+  outline:2px solid var(--focus-ring);outline-offset:2px;
+}
+html.hark .jn-send{
+  background:linear-gradient(180deg,var(--iris),var(--live))!important;color:var(--on-accent)!important;
+  border-color:var(--hairline-3)!important;box-shadow:var(--spec),0 10px 24px -14px var(--live)!important;
+}
+html.hark .jn-send.stop{background:var(--veil-3)!important;color:var(--text-1)!important;border-color:var(--hairline-3)!important}
+html.hark .jn-send[disabled]{opacity:.45}
+html.hark :is(.jn-new,.jn-card .ic,.jn-task .tc-ic,.jn-trigger .tile){
+  color:var(--iris);border-color:color-mix(in srgb,var(--live) 34%,transparent);
+  background:linear-gradient(180deg,var(--accent-soft-strong),var(--accent-soft));
+}
+html.hark .jn-new:hover{border-color:color-mix(in srgb,var(--live) 58%,transparent);background:linear-gradient(180deg,var(--accent-soft-strong),var(--accent-soft))}
+html.hark .jn-card:hover{border-color:var(--hairline-3)}
+html.hark .jn-card::after{background:radial-gradient(120% 90% at 12% 0%,var(--accent-soft-strong) 0%,transparent 60%)}
+html.hark .jn-card .go{color:var(--text-caption)}
+html.hark .jn-live i,html.hark .jn-livedot{background:var(--mint);box-shadow:0 0 0 2px var(--mint-soft)}
+html.hark .jn-livedot.warn{background:var(--amber);box-shadow:0 0 0 2px var(--amber-soft)}
+html.hark .jn-livedot.bad{background:var(--rose);box-shadow:0 0 0 2px var(--rose-soft)}
+html.hark .jn-task.live .tc-state,html.hark .jn-task[data-jn-status="running"] .tc-state{
+  color:var(--live);border-color:color-mix(in srgb,var(--live) 42%,transparent);background:color-mix(in srgb,var(--live) 10%,transparent);
+}
+html.hark .jn-task[data-jn-status="done"] .tc-state,html.hark .jn-toolcard .jn-trigger .st{color:var(--mint)}
+html.hark .jn-task[data-jn-status="waiting"] .tc-state{color:var(--amber)}
+html.hark .jn-task[data-jn-status="failed"] .tc-state{color:var(--rose)}
+html.hark :is(.jn-titem.on,.jn-chip.on,.jn-tool.on,#suggestions button:hover){
+  color:var(--text-1);border-color:color-mix(in srgb,var(--live) 42%,transparent);background:var(--accent-soft);
+}
+html.hark .jn-form textarea{caret-color:var(--live);color:var(--text-1)}
+html.hark .jn-form textarea::placeholder{color:var(--text-caption)}
+html.hark .jn-search:focus-within{border-color:color-mix(in srgb,var(--live) 48%,transparent)}
+html.hark .jn-mark{color:var(--iris);border-color:var(--hairline-3);background:linear-gradient(180deg,var(--veil-3),var(--veil-1))}
+html.hark .jn-word{color:var(--text-1)}
+html.hark .jn-ver{color:var(--gold);border-color:color-mix(in srgb,var(--gold) 34%,transparent);background:color-mix(in srgb,var(--gold) 8%,transparent)}
+html.hark :is(.jn-danger,[data-danger="true"]){color:var(--rose)}
+html.hark :is(.jn-danger,[data-danger="true"]):hover{background:var(--rose-soft)}
+/* 하드코딩 교체 매핑 (라이브 실측 → 토큰)
+ * #8fa0ff/#8b9bff/#8fa2ff/#7c8cff → var(--iris) 또는 var(--live) [역할에 따라]
+ * #6d7df2 → var(--live), #a78bfa → var(--iris), #c3cfff/#b9c7ff/#dbe4ff → var(--iris)
+ * #4fe0b0/#6fe3c2/#9fe9d2 → var(--mint), #f5b84b/#f5c76b → var(--amber), #ff6b6b → var(--rose)
+ * #6d778d → var(--text-caption), #93a0b8/#8b99b8 → var(--text-2), #f4f6fb/#e9eefa → var(--text-1)
+ * #080b13/#06070c → var(--ink), rgba(124,140,255,*) → color-mix(in srgb,var(--live) *,transparent)
+ * rgba(111,227,194,*) → color-mix(in srgb,var(--mint) *,transparent) */
+@media (prefers-reduced-motion:reduce){
+  html.hark :is(.jn-send,.jn-new,.jn-card,.jn-titem,.jn-chip,.jn-tool){transition:none!important}
+}

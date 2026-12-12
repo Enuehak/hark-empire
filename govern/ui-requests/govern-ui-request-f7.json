@@ -1,0 +1,60 @@
+{
+  "id": "ui-2026-12-12-f7-hero",
+  "title": "F7 히어로 세로 사용률과 카드 밀도 개선",
+  "defect": "F7",
+  "target_path": "docs/ui-patches/2026-12-12-f7-hero.css",
+  "patch_file": [
+    "docs/ui-patches/2026-12-12-f7-hero.css"
+  ],
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css",
+    "docs/ui-patches/2026-12-12-f1-body-width.css"
+  ],
+  "measured_before": {
+    "home": "max-width:640px",
+    "title": "42px/1.1",
+    "grid": "max-width:596px, margin-top:30px, gap:10px",
+    "card": "height:66px, 모바일 56px",
+    "desktop_content": "약 260px / 뷰 약 738px = 35.2% (계산)",
+    "mobile_content": "약 345px / 뷰 약 692px = 49.9% (계산)"
+  },
+  "expected_metrics": {
+    "desktop_1440x900": {
+      "content_px": 315,
+      "view_px": 738,
+      "usage_pct": 42.7,
+      "note": "제목48·서브16·그리드 margin28·카드88x2+gap12 계산값"
+    },
+    "mobile_390x844": {
+      "content_px": 407,
+      "view_px": 676,
+      "usage_pct": 60.2,
+      "note": "제목32·서브15·그리드 margin20·카드72x4+gap30 계산값"
+    },
+    "home_max_px": 880,
+    "grid_max_px": 840,
+    "card_height_px": {
+      "desktop": 88,
+      "mobile": 72
+    },
+    "horizontal_scroll_px": {
+      "after": 0,
+      "note": "적용 후 실측 필요"
+    }
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 본문 0건 목표, 제출 전 grep 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록"
+  ],
+  "accessibility": {
+    "aria": "제목 role=heading aria-level=1 유지, 카드 버튼 aria-label은 기존 텍스트 사용",
+    "contrast": "제목 그라데이션 양끝 text-1/iris/live, 설명 text-caption 6.65:1",
+    "focus": "카드 :focus-visible 2px, offset 3px",
+    "keyboard": "카드 버튼 Enter/Space 기존 동작 유지",
+    "prefers_reduced_motion": "전환·펄스 정지, 성운은 F8에서 숨김",
+    "touch_target": "카드 72~88px"
+  }
+}

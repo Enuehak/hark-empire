@@ -1,0 +1,55 @@
+{
+  "id": "ui-2026-12-12-f5-status-label",
+  "title": "F5 상태 라벨 '완료' 중복 제거와 상태 단일화",
+  "defect": "F5",
+  "target_path": "docs/ui-patches/2026-12-12-f5-status-label.js",
+  "patch_file": [
+    "docs/ui-patches/2026-12-12-f5-status-label.js",
+    "docs/ui-patches/2026-12-12-f5-status-label.css"
+  ],
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css"
+  ],
+  "measured_before": {
+    "done_literals": 7,
+    "task_card": "duration 없으면 [data-testid=run-duration] pill='완료'와 .tc-state='완료' 동시 표시",
+    "tool_card": "헤더 .st='완료'와 각 도구 행 '실행 · 완료' 중복",
+    "meta_fallback": "usage 없으면 .jn-meta='답변 완료'",
+    "source": "dist/astra.min.js 53955B 유니코드 이스케이프 디코딩 후 전수 확인"
+  },
+  "expected_metrics": {
+    "status_labels_per_task_card": {
+      "after": 1,
+      "before": 2
+    },
+    "status_labels_per_tool_card": {
+      "after": 1,
+      "before": "헤더 1 + 도구 행마다 1"
+    },
+    "duration_pill": "실제 소요 시간일 때만 표시, '완료' 폴백 숨김",
+    "status_vocabulary": [
+      "완료",
+      "실행 중",
+      "대기",
+      "실패"
+    ],
+    "meta_fallback": "상태 카드가 있는 턴에서는 숨김",
+    "aria_live": "초기 스캔은 무음, 이후 상태 변경만 polite 알림"
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 본문 0건 목표, 제출 전 grep 첨부",
+    "node --check docs/ui-patches/2026-12-12-f5-status-label.js 통과 로그 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록"
+  ],
+  "accessibility": {
+    "aria": "상태 요소 aria-label='상태: 완료' 등, 변경 시 role=status aria-live=polite",
+    "contrast": "완료 mint 10.30:1, 실행 live 6.26:1, 대기 amber 10.91:1, 실패 rose 7.36:1 (ink 배경)",
+    "focus": "작업 카드·도구 트리거 :focus-visible 2px",
+    "keyboard": "기존 카드 키보드 동작 유지, 도구 트리거 최소 44px",
+    "prefers_reduced_motion": "전환·펄스 정지, 성운은 F8에서 숨김",
+    "touch_target": "도구 트리거 44px 이상"
+  }
+}

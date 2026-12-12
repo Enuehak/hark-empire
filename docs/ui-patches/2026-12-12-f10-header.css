@@ -1,0 +1,59 @@
+/* F10 헤더 액션 확장 — docs/ui-patches/2026-12-12-f10-header.css 로 제출, tokens-unified.css·F11과 2026-12-12-f10-header.js와 함께 로드한다.
+ * 실측: .jn-top-actions 안에 #livePill, #scrollBtn(기본 숨김), #exportBtn, #cmdBtn 4개, 상시 노출 3개. 이름변경·공유·삭제·아티팩트 토글 없음.
+ * 효과: 데스크톱은 이름변경·공유·삭제·아티팩트 토글을 직접 노출하고, 899px 이하에서는 아티팩트+오버플로 메뉴로 접는다. */
+html.hark .jn-top{min-height:56px;gap:8px}
+html.hark .jn-title{flex:1 1 auto;min-width:0;color:var(--text-1)}
+html.hark .jn-top-actions{display:flex;align-items:center;gap:2px;flex:none;min-width:0}
+html.hark .jn-top-actions :is(.jn-icon,.jn-header-action,.jn-header-overflow){
+  box-sizing:border-box;width:var(--touch-min);min-width:var(--touch-min);height:var(--touch-min);min-height:var(--touch-min);
+  display:inline-grid;place-items:center;padding:0;border:1px solid transparent;border-radius:var(--r-10);
+  background:transparent;color:var(--text-2);cursor:pointer;
+  transition:background var(--dur-1) var(--ease),color var(--dur-1) var(--ease),border-color var(--dur-1) var(--ease);
+}
+html.hark .jn-top-actions :is(.jn-icon,.jn-header-action,.jn-header-overflow):hover{
+  background:var(--veil-2);color:var(--text-1);border-color:var(--hairline-2);
+}
+html.hark .jn-top-actions :is(.jn-icon,.jn-header-action,.jn-header-overflow):focus-visible{
+  outline:2px solid var(--focus-ring);outline-offset:2px;
+}
+html.hark .jn-header-action svg,html.hark .jn-header-overflow svg{width:17px;height:17px;flex:none}
+html.hark .jn-header-action[aria-pressed="true"]{
+  color:var(--iris);background:color-mix(in srgb,var(--live) 16%,transparent);
+  border-color:color-mix(in srgb,var(--live) 42%,transparent);
+}
+html.hark .jn-header-action[data-jn-header-action="delete"]:hover{color:var(--rose);background:color-mix(in srgb,var(--rose) 12%,transparent)}
+html.hark .jn-header-overflow{display:none}
+html.hark .jn-header-menu-wrap{position:relative;flex:none}
+html.hark .jn-header-menu{
+  position:absolute;top:calc(100% + 6px);right:0;z-index:60;min-width:220px;padding:6px;
+  border:1px solid var(--hairline-2);border-radius:var(--r-14);
+  background:color-mix(in srgb,var(--ink) 96%,transparent);box-shadow:var(--spec),var(--shadow-panel);
+}
+html.hark .jn-header-menu[hidden]{display:none!important}
+html.hark .jn-header-menu [role="menuitem"]{
+  box-sizing:border-box;width:100%;min-height:var(--touch-min);display:flex;align-items:center;gap:10px;
+  padding:10px 12px;border:0;border-radius:var(--r-10);background:transparent;color:var(--text-2);
+  font:600 13px/1.35 var(--font);text-align:left;cursor:pointer;
+}
+html.hark .jn-header-menu [role="menuitem"]:hover,
+html.hark .jn-header-menu [role="menuitem"]:focus-visible{background:var(--veil-2);color:var(--text-1);outline:2px solid var(--focus-ring);outline-offset:-2px}
+html.hark .jn-header-menu [role="menuitem"][data-jn-header-action="delete"]{color:var(--rose)}
+html.hark .jn-header-live{
+  position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;
+  overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important;
+}
+@media (max-width:899px){
+  html.hark .jn-top{padding-inline:6px}
+  html.hark .jn-top-actions .jn-header-action[data-jn-header-action="rename"],
+  html.hark .jn-top-actions .jn-header-action[data-jn-header-action="share"],
+  html.hark .jn-top-actions .jn-header-action[data-jn-header-action="delete"]{display:none}
+  html.hark .jn-header-overflow{display:inline-grid}
+  html.hark .jn-live{display:none!important}
+}
+@media (max-width:767px){
+  html.hark .jn-title{font-size:13px}
+  html.hark .jn-header-menu{min-width:min(240px,calc(100vw - 24px))}
+}
+@media (prefers-reduced-motion:reduce){
+  html.hark .jn-top-actions :is(.jn-icon,.jn-header-action,.jn-header-overflow){transition:none!important}
+}

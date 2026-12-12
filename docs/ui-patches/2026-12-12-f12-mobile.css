@@ -1,0 +1,53 @@
+/* F12 모바일 safe-area/겹침 패치 — docs/ui-patches/2026-12-12-f12-mobile.css 로 제출, tokens-unified.css 다음에 로드한다.
+ * 대상: 실측 .jn-app(height:100dvh), .jn-top, .jn-view, .jn-dockwrap(flex 하단), .jn-side(모바일 오프캔버스).
+ * 전제: viewport-fit=cover는 이미 있음. safe-area-inset 사용 0건을 네 방향 모두 보완한다. */
+:root{
+  --safe-top:env(safe-area-inset-top,0px);
+  --safe-right:env(safe-area-inset-right,0px);
+  --safe-bottom:env(safe-area-inset-bottom,0px);
+  --safe-left:env(safe-area-inset-left,0px);
+}
+html.hark,html.hark body{max-width:100%;overflow-x:hidden}
+html.hark .jn-app{width:100%;max-width:100%;height:100dvh;min-height:0;overflow:hidden}
+html.hark .jn-main{min-width:0;min-height:0}
+html.hark .jn-chat{flex:1 1 auto;min-height:0;min-width:0}
+html.hark .jn-view{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+html.hark .jn-dockwrap{
+  flex:0 0 auto;box-sizing:border-box;width:100%;max-width:var(--dock-max);margin-inline:auto;
+  padding-right:max(12px,var(--safe-right));padding-left:max(12px,var(--safe-left));
+  padding-bottom:calc(10px + var(--safe-bottom));
+}
+html.hark .jn-thread-inner{padding-bottom:calc(34px + var(--safe-bottom))!important} /* 라이브 padding !important(하단 34px)를 이기기 위해 필수 */
+@media (max-width:767px){
+  /* 390x844: 헤더·본문·컴포저가 flex 컬럼 안에서 높이를 나눠 겹치지 않는다. */
+  html.hark .jn-top{
+    box-sizing:border-box;min-height:calc(56px + var(--safe-top));
+    padding-top:var(--safe-top);padding-right:max(6px,var(--safe-right));padding-left:max(6px,var(--safe-left));
+  }
+  html.hark .jn-side{
+    box-sizing:border-box;width:min(var(--side-w),calc(100% - 48px));
+    padding-top:var(--safe-top);padding-bottom:var(--safe-bottom);padding-left:var(--safe-left);
+  }
+  html.hark .jn-view.is-home{padding:8px max(16px,var(--safe-right)) 16px max(16px,var(--safe-left))}
+  html.hark [data-testid="main-message-list"] .jn-thread-inner,
+  html.hark .jn-thread-inner{
+    box-sizing:border-box;width:100%;max-width:100%;
+    padding-right:max(16px,var(--safe-right));padding-left:max(16px,var(--safe-left));
+    padding-bottom:calc(26px + var(--safe-bottom))!important; /* 의도 60px(26+safe 34), 라이브 !important에 지지 않게 */
+  }
+  html.hark .jn-dockwrap{
+    max-width:100%;padding-top:4px;
+    padding-right:max(8px,var(--safe-right));padding-left:max(8px,var(--safe-left));
+    padding-bottom:calc(8px + var(--safe-bottom));
+  }
+  html.hark .jn-form,html.hark .jn-form [data-slot="input-group"]{min-width:0;max-width:100%}
+  html.hark .jn-form textarea{max-width:100%;font-size:16px} /* iOS 포커스 자동 확대 방지 */
+  html.hark :is(.jn-modal,.jn-palette){
+    padding:calc(10px + var(--safe-top)) max(10px,var(--safe-right))
+            calc(10px + var(--safe-bottom)) max(10px,var(--safe-left));
+  }
+  html.hark :is(.jn-modal-panel,.jn-palette-panel){max-width:100%;max-height:100%;overflow:auto}
+}
+@media (prefers-reduced-motion:reduce){
+  html.hark .jn-side{transition:none!important}
+}
