@@ -1,10 +1,11 @@
 name: "자동 코딩 + UI 에이전트 (auto-coding-ui-agent)"
 run-name: "auto-agent: ${{ inputs.task || '정기 점검' }}"
 
-# 4시간마다 + 손으로 돌리기. 그 사이에는 아무것도 하지 않는다 (폴링·상시 데몬·빈 커밋 없음).
+# 2시간마다 + 손으로 돌리기(또는 jake-agent의 governor_sync가 대신 dispatch).
+# 그 사이에는 아무것도 하지 않는다 (폴링·상시 데몬·빈 커밋 없음).
 on:
   schedule:
-    - cron: "0 */4 * * *"
+    - cron: "0 */2 * * *"
   workflow_dispatch:
     inputs:
       task:
@@ -33,7 +34,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SITE_BASE: https://023a228e.nip.io
+  # 대표 주소(별칭 023a228e.nip.io도 같은 서버).
+  SITE_BASE: https://jakebot.v6.army
   PYTHON_VERSION: "3.12"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
@@ -185,13 +187,16 @@ jobs:
     needs: [desktop-ui, mobile-ui, code-ai-agent, api-probe]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       TASK: ${{ inputs.task }}
+      AUDIT_PANEL: "1"
       OUT_DIR: out
       ARTIFACTS_DIR: artifacts
       PUBLISH: ${{ inputs.publish }}
+      # 시크릿이 없으면 빈 값이 되고, aggregate는 서버 작업만 건너뛰고 초록으로 끝난다.
       EXT_MCP_TOKEN: ${{ secrets.EXT_MCP_TOKEN }}
+      PR_LABEL: auto-govern
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
