@@ -160,9 +160,9 @@ jobs:
         if: always()
         with: { name: code-agent, path: out/, retention-days: 14, if-no-files-found: warn }
 
-  # ── 4. 엔드포인트·모델 27종 성능 프로브 ─────────────────────────────────
+  # ── 4. 엔드포인트·모델 31종 성능 프로브(회귀 포함) ─────────────────────────────────
   api-probe:
-    name: "api-probe · 27 endpoints"
+    name: "api-probe · 31 endpoints"
     if: (inputs.mode || 'full') != 'audit'
     runs-on: ubuntu-latest
     timeout-minutes: 15
