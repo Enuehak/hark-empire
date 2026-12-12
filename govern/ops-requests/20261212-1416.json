@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "source": "blind-audit-panel",
+ "generated": "2026-12-12T14:15:58Z",
+ "median": 76,
+ "panel": 1,
+ "actions": [
+  {
+   "kind": "fleet_deep_check",
+   "title": "[감사] 이종 AI 1종 중앙값 76점 — 감점 4건 정리",
+   "prompt": "블라인드 이종 AI 감사 패널(중앙값 76/100)이 실측으로 지적한 항목입니다. 기존 디자인·동작 토대는 유지하고, 고친 뒤 jake-agent의 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n- 데스크톱 UI 감사 실패: 데스크톱 점수 76이며 홈과 새 대화 화면에서 기대 마커 'DeerFlow'가 없습니다. → 데스크톱 홈과 새 대화 화면에 'DeerFlow' 기대 마커가 나타나도록 수정하세요.\n- 모바일 UI 감사 실패: 모바일 점수 76이며 홈과 새 대화 화면에서 기대 마커 'DeerFlow'가 없습니다. → 모바일 홈과 새 대화 화면에 'DeerFlow' 기대 마커가 나타나도록 수정하세요.\n- 새 대화 화면 응답 실패: B는 HTTP 200·예산 내 응답이지만 answered_ok와 expected_marker_found가 모두 false입니다. → 새 대화 화면이 정상 답변을 반환하고 기대 마커를 노출하도록 수정하세요.\n- 첫 화면 응답 실패: A는 HTTP 200·예산 내 응답이지만 answered_ok와 expected_marker_found가 모두 false입니다. → 첫 화면이 정상 답변을 반환하고 기대 마커를 노출하도록 수정하세요.\n\n측정 원본: {\"desktop\": {\"score\": 76, \"passed\": false, \"issues\": [\"/: HTTP 200, expected marker 'DeerFlow'\", \"/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'\"], \"console_errors\": 0}, \"mobile\": {\"score\": 76, \"passed\": false, \"issues\": [\"/: HTTP 200, expected marker 'DeerFlow'\", \"/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'\"], \"console_errors\": 0}}",
+   "median": 76,
+   "votes": 1
+  }
+ ]
+}
