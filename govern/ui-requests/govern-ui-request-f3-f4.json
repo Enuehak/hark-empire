@@ -1,0 +1,52 @@
+{
+  "id": "ui-2026-12-12-f3-f4-contrast",
+  "title": "F3 액션바 대비 4.5:1 이상, F4 토큰 표기 12px",
+  "defect": "F3/F4",
+  "target_path": "docs/ui-patches/2026-12-12-f3-f4-contrast.css",
+  "patch_file": "docs/ui-patches/2026-12-12-f3-f4-contrast.css",
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css"
+  ],
+  "measured_before": {
+    "actions": "color #93a0b8, container opacity .62, 유효 대비 약 3.48:1, hover 7.51:1",
+    "action_label": "10.5px, #7b8698",
+    "meta": "10.5px, 모바일 10px, #7b8698 대비 5.38:1"
+  },
+  "expected_metrics": {
+    "action_contrast": {
+      "before": "약 3.48:1",
+      "after": "10.95:1 (--text-2 on --ink)",
+      "hover_after": "17.71:1 (--text-1 on --ink)"
+    },
+    "action_opacity": {
+      "before": 0.62,
+      "after": 1
+    },
+    "meta_font_px": {
+      "before": 10.5,
+      "mobile_before": 10,
+      "after": 12,
+      "mobile_after": 12
+    },
+    "meta_contrast": {
+      "before": "5.38:1",
+      "after": "6.65:1 (--text-caption on --ink)",
+      "strong_after": "10.95:1 (--text-2 on --ink)"
+    }
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 0건 목표, 제출 전 grep 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록"
+  ],
+  "accessibility": {
+    "aria": "기존 aria-label 유지, aria-pressed 상태 색상 구분 추가",
+    "contrast": "액션 10.95:1, hover 17.71:1, 토큰 표기 6.65:1로 모두 4.5:1 이상",
+    "focus": ":focus-visible 2px var(--focus-ring) + 배경 변화",
+    "keyboard": "기존 탭 순서 변경 없음",
+    "prefers_reduced_motion": "액션 전환 정지",
+    "touch_target": "F11 패치와 함께 44px 이상"
+  }
+}

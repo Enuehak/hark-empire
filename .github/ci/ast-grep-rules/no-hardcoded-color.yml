@@ -1,0 +1,14 @@
+# ast-grep 규칙: TSX/JSX 인라인 스타일 하드코딩 색 금지 (토큰 변수만 허용).
+# 실행: ast-grep scan --rule .github/ci/ast-grep-rules/no-hardcoded-color.yml
+id: no-hardcoded-color
+language: Tsx
+severity: error
+message: 하드코딩 색 금지. var(--token) 을 써라.
+rule:
+  kind: string_fragment
+  regex: '#[0-9a-fA-F]{6}\b'
+files:
+  - "**/*.tsx"
+ignores:
+  - "**/*tokens*"
+  - "**/*.test.tsx"

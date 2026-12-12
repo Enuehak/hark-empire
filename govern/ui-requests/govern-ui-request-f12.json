@@ -1,0 +1,61 @@
+{
+  "id": "ui-2026-12-12-f12-mobile",
+  "title": "F12 모바일 safe-area와 컴포저 겹침 방지",
+  "defect": "F12",
+  "target_path": "docs/ui-patches/2026-12-12-f12-mobile.css",
+  "patch_file": "docs/ui-patches/2026-12-12-f12-mobile.css",
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css"
+  ],
+  "measured_before": {
+    "viewport": "viewport-fit=cover 있음",
+    "safe_area": "env(safe-area-*) 0건",
+    "app": "height:100dvh",
+    "composer": ".jn-dockwrap flex 하단, fixed 아님",
+    "mobile_header": "48px",
+    "mobile_tool": "28px",
+    "render": "390x844 스크린샷·겹침 미검증"
+  },
+  "expected_metrics": {
+    "safe_area_directions": {
+      "before": 0,
+      "after": 4
+    },
+    "mobile_header_min_px": {
+      "before": 48,
+      "after": "56px + safe-area-inset-top"
+    },
+    "composer_bottom_padding": {
+      "before": "6~12px",
+      "after": "8px + safe-area-inset-bottom"
+    },
+    "thread_bottom_padding": {
+      "after": "26px + safe-area-inset-bottom (모바일)"
+    },
+    "textarea_font_px": {
+      "before": 15,
+      "after": 16,
+      "note": "iOS 포커스 자동 확대 방지"
+    },
+    "page_horizontal_scroll_px": {
+      "after": 0,
+      "note": "overflow-x:hidden + max-width:100%, 적용 후 실측 필요"
+    }
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 0건 목표, 제출 전 grep 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록",
+    "390x844에서 헤더·본문·컴포저 겹침 0, safe-area 적용 실측 필요"
+  ],
+  "accessibility": {
+    "aria": "기존 aria-label·role 유지",
+    "contrast": "색상 변경 없음, 토큰 대비 유지",
+    "focus": "F11 패치의 44px 타깃·포커스 링과 함께 적용",
+    "keyboard": "기존 탭 순서 변경 없음",
+    "prefers_reduced_motion": "사이드바 전환 정지",
+    "touch_target": "F11 패치와 함께 모바일 44px 이상"
+  }
+}

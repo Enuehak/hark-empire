@@ -1,0 +1,12 @@
+# gitleaks 비밀 스캔 설정. 실행: gitleaks detect --config .github/ci/gitleaks.toml --redact --exit-code 1
+# --redact 필수: 비밀값을 로그에 절대 찍지 않는다.
+title = "jake-agent gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "테스트 픽스처의 조립형 가짜 패턴만 허용"
+paths = [
+  '''tests/test_quality_gate\.py''',
+]

@@ -1,0 +1,27 @@
+# semgrep 정적 규칙: 비밀 하드코딩·위험 실행·하드코딩 색.
+# 실행: semgrep --config .github/ci/semgrep-rules.yml --error scripts tests docs
+rules:
+  - id: no-hardcoded-secret-assignment
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    message: 비밀값을 코드에 직접 넣지 마라. 환경변수/시크릿 저장소를 써라.
+    pattern-regex: '(?i)(api[_-]?key|secret|password|token)\s*[:=]\s*["''][A-Za-z0-9._-]{16,}["'']'
+  - id: no-shell-true
+    languages: [python]
+    severity: ERROR
+    message: subprocess shell=True 금지. 인자 배열로 실행하라.
+    pattern: subprocess.$F(..., shell=True, ...)
+  - id: no-eval
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    message: eval() 금지.
+    pattern: eval(...)
+  - id: no-hardcoded-hex-color-tsx
+    languages: [typescript]
+    severity: WARNING
+    message: 하드코딩 색 금지. premium-tokens.css 변수를 써라.
+    pattern-regex: '#[0-9a-fA-F]{6}\b'
+    paths:
+      exclude:
+        - "*tokens*"
+        - "*.test.*"

@@ -1,0 +1,46 @@
+/* F2 사이드바 정리 — docs/ui-patches/2026-12-12-f2-sidebar.css 로 제출, tokens-unified.css 다음에 로드한다.
+ * 대상: 실측 #threads.jn-threads > li > a.jn-titem(.t 제목, .d 날짜), #threadsEmpty.jn-empty.
+ * 효과: 날짜 그룹 제목·동일 제목/날짜 중복 배지·더 보기·로딩/빈 상태를 같은 목록 안에서 표시한다. */
+html.hark .jn-threads{gap:2px;min-width:0}
+html.hark .jn-thread-group{
+  display:flex;align-items:center;gap:8px;min-height:32px;padding:12px 10px 4px;
+  color:var(--text-caption);font-size:var(--fs-caption);font-weight:650;letter-spacing:.02em;
+}
+html.hark .jn-thread-group:first-child{padding-top:2px}
+html.hark .jn-thread-group::after{content:"";height:1px;flex:1;background:var(--hairline-1)}
+html.hark .jn-threads .jn-titem{
+  position:relative;box-sizing:border-box;min-height:var(--touch-min);padding:8px 9px 8px 11px;
+  border-radius:var(--r-10);color:var(--text-2);font-size:13px;line-height:1.35;
+  transition:background var(--dur-1) var(--ease),color var(--dur-1) var(--ease);
+}
+html.hark .jn-threads .jn-titem:hover{background:var(--veil-2);color:var(--text-1)}
+html.hark .jn-threads .jn-titem:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+html.hark .jn-threads .jn-titem .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.hark .jn-threads .jn-titem .d{color:var(--text-caption);font-size:var(--fs-caption);line-height:1.2}
+html.hark .jn-thread-count{
+  flex:none;min-width:24px;padding:2px 6px;border:1px solid var(--hairline-2);border-radius:var(--r-full);
+  background:var(--veil-2);color:var(--text-2);font:650 var(--fs-caption)/1.25 var(--font-mono);text-align:center;
+}
+html.hark .jn-thread-more-wrap{padding:6px 2px 2px}
+html.hark .jn-thread-more{
+  width:100%;min-height:var(--touch-min);padding:8px 12px;border:1px solid var(--hairline-2);
+  border-radius:var(--r-10);background:var(--veil-1);color:var(--text-2);font:600 13px/1.3 var(--font);
+  cursor:pointer;transition:background var(--dur-1) var(--ease),color var(--dur-1) var(--ease),border-color var(--dur-1) var(--ease);
+}
+html.hark .jn-thread-more:hover{background:var(--veil-2);color:var(--text-1);border-color:var(--hairline-3)}
+html.hark .jn-thread-more:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+html.hark .jn-empty{
+  box-sizing:border-box;min-height:var(--touch-min);padding:12px 10px;color:var(--text-caption);
+  font-size:13px;line-height:1.5;
+}
+html.hark .jn-threads[aria-busy="true"]{min-height:132px}
+html.hark .jn-thread-loading{display:flex;flex-direction:column;gap:8px;padding:8px 2px}
+html.hark .jn-thread-skeleton{
+  height:var(--touch-min);border-radius:var(--r-10);background:var(--veil-2);
+  animation:jn-thread-pulse 1.2s var(--ease) infinite alternate;
+}
+@keyframes jn-thread-pulse{from{opacity:.45}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){
+  html.hark .jn-thread-skeleton{animation:none}
+  html.hark :is(.jn-threads .jn-titem,.jn-thread-more){transition:none!important}
+}

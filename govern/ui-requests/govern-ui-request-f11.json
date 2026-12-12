@@ -1,0 +1,64 @@
+{
+  "id": "ui-2026-12-12-f11-targets",
+  "title": "F11 컴포저·전송·헤더·액션 터치 타깃 44px",
+  "defect": "F11",
+  "target_path": "docs/ui-patches/2026-12-12-f11-targets.css",
+  "patch_file": "docs/ui-patches/2026-12-12-f11-targets.css",
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css"
+  ],
+  "measured_before": {
+    "composer_tool": "30px, 모바일 28px, 아이콘 16px",
+    "send": "34px",
+    "header_icon": "32px",
+    "action_button": "32px",
+    "live_pill": "24px",
+    "new_chat": "36px",
+    "search": "34px",
+    "foot_row": "32px"
+  },
+  "expected_metrics": {
+    "touch_target_min_px": {
+      "before": 24,
+      "after": 44
+    },
+    "composer_tool_px": {
+      "before": 30,
+      "mobile_before": 28,
+      "after": 44
+    },
+    "send_px": {
+      "before": 34,
+      "after": 44
+    },
+    "header_action_px": {
+      "before": 32,
+      "after": 44
+    },
+    "live_pill_px": {
+      "before": 24,
+      "after": 44
+    },
+    "icon_visual_px": {
+      "before": 16,
+      "after": "16~17px 유지"
+    },
+    "layout": "도구 줄 wrap, 모델명 ellipsis, 전송 flex-basis 44px 고정"
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 0건 목표, 제출 전 grep 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록",
+    "390px에서 도구 줄 wrap·가로스크롤 0px 실측 필요"
+  ],
+  "accessibility": {
+    "aria": "기존 aria-label 유지",
+    "contrast": "도구·헤더 --text-2 10.95:1",
+    "focus": ":focus-visible 2px var(--focus-ring)",
+    "keyboard": "기존 탭 순서 변경 없음",
+    "prefers_reduced_motion": "관련 전환 정지",
+    "touch_target": "주요 버튼·링크 44px 이상"
+  }
+}

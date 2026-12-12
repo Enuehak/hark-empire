@@ -1,0 +1,55 @@
+/* F11 터치 타깃 패치 — docs/ui-patches/2026-12-12-f11-targets.css 로 제출, tokens-unified.css 다음에 로드한다.
+ * 대상: 실측 .jn-tool 30px(모바일 28px), .jn-send 34px, .jn-icon/.jn-actions button 32px, .jn-live 24px.
+ * 원칙: 아이콘 시각 크기는 유지하고 버튼 박스·패딩만 44px 이상으로 넓힌다. 인접 히트 영역 겹침을 피하려 ::after 확장은 쓰지 않는다. */
+html.hark :is(.jn-tool,.jn-icon,.jn-actions button,.jn-scrollbtn){
+  box-sizing:border-box;min-width:var(--touch-min)!important;min-height:var(--touch-min)!important;
+}
+html.hark .jn-tool{
+  height:var(--touch-min)!important;padding-inline:10px!important;border-radius:var(--r-10);
+  color:var(--text-2);
+}
+html.hark .jn-tool svg{width:16px;height:16px;flex:none}
+html.hark .jn-tools{align-items:center;gap:6px;min-width:0}
+html.hark .jn-tools-l{min-width:0;flex:1 1 auto;flex-wrap:wrap;gap:4px}
+html.hark .jn-tools-r{flex:0 0 auto}
+html.hark :is(.jn-model,.jn-effort){max-width:100%;min-width:0}
+html.hark .jn-model #modelName,
+html.hark .jn-effort #effortText{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.hark .jn-send{
+  box-sizing:border-box;width:var(--touch-min)!important;min-width:var(--touch-min)!important;
+  max-width:var(--touch-min)!important;height:var(--touch-min)!important;min-height:var(--touch-min)!important;
+  flex:0 0 var(--touch-min)!important;padding:0!important;border-radius:var(--r-full)!important;
+  background:linear-gradient(180deg,var(--iris),var(--live))!important;color:var(--on-accent)!important;
+}
+html.hark .jn-send svg{width:17px!important;height:17px!important}
+html.hark .jn-icon{width:var(--touch-min);height:var(--touch-min);border-radius:var(--r-10);color:var(--text-2)}
+html.hark .jn-icon svg{width:17px;height:17px}
+html.hark .jn-actions button{width:var(--touch-min);height:var(--touch-min)}
+html.hark .jn-live{
+  box-sizing:border-box;min-height:var(--touch-min);padding-inline:12px;border-radius:var(--r-full);
+  align-items:center;color:var(--text-2);
+}
+html.hark .jn-top{min-height:56px}
+html.hark .jn-top-actions{gap:2px;min-width:0}
+html.hark :is(.jn-new,.jn-search,.jn-foot-row,.jn-steer button,#suggestions button){
+  box-sizing:border-box;min-height:var(--touch-min)!important;
+}
+html.hark .jn-search{height:auto;padding-block:4px}
+html.hark .jn-search input{min-height:36px;font-size:13px}
+html.hark .jn-foot-row{height:auto;padding-block:8px}
+html.hark .jn-steer button{padding-inline:12px}
+html.hark :is(.jn-tool,.jn-icon,.jn-send,.jn-live,.jn-new,.jn-foot-row,.jn-steer button,#suggestions button):focus-visible{
+  outline:2px solid var(--focus-ring);outline-offset:2px;
+}
+@media (max-width:767px){
+  /* 390px에서도 44px를 줄이지 않는다. 도구 줄은 wrap으로 흡수하고 전송 버튼은 고정 폭을 유지한다. */
+  html.hark .jn-top{min-height:56px;padding-inline:6px}
+  html.hark .jn-tool{height:var(--touch-min)!important;min-width:var(--touch-min)!important}
+  html.hark .jn-tool svg{width:16px;height:16px}
+  html.hark .jn-tools{padding:4px 6px 8px;gap:4px}
+  html.hark .jn-tools-l{gap:2px}
+  html.hark .jn-live{min-height:var(--touch-min);padding-inline:10px}
+}
+@media (prefers-reduced-motion:reduce){
+  html.hark :is(.jn-tool,.jn-icon,.jn-send,.jn-live,.jn-new,.jn-foot-row){transition:none!important}
+}

@@ -1,0 +1,55 @@
+{
+  "id": "ui-2026-12-12-f2-sidebar",
+  "title": "F2 사이드바 중복 제거·날짜 그룹핑·60개 상한",
+  "defect": "F2",
+  "target_path": "docs/ui-patches/2026-12-12-f2-sidebar.css",
+  "patch_file": [
+    "docs/ui-patches/2026-12-12-f2-sidebar.css",
+    "docs/ui-patches/2026-12-12-f2-sidebar.js"
+  ],
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css"
+  ],
+  "measured_before": {
+    "api": "POST /api/threads/search {archived:false, limit:60, offset:0}",
+    "render": "#threads > li > a.jn-titem > span.t + span.d",
+    "dedupe": "중복 제거 코드 없음",
+    "date_groups": "없음, 상대 날짜 라벨만 표시",
+    "duplicate_titles": "기존 화면 측정 ≥12, 실제 API 개수는 개인 데이터라 미호출"
+  },
+  "expected_metrics": {
+    "raw_limit": 60,
+    "visible_initial_max": 30,
+    "visible_after_more_max": 60,
+    "dedupe_key": "정규화 제목 + 로컬 날짜",
+    "duplicate_badge": "같은 제목·같은 날짜 2개 이상일 때 개수 표시",
+    "date_groups": [
+      "오늘",
+      "어제",
+      "이번 주(2~6일 전)",
+      "이전"
+    ],
+    "empty_loading": "로딩 스켈레톤 3개, 빈 상태/검색 결과 없음 분리",
+    "touch_target_px": {
+      "after": 44,
+      "before": "항목 패딩 8px, 고정 높이 없음"
+    }
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/, govern/ui-requests/만 포함",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "하드코딩 색상: tokens-unified.css 외 0건 목표, 제출 전 grep 첨부",
+    "스크린샷: 1440x900·390x844 전후 첨부 필요 (서버 적용 후 촬영, 미첨부 시 완료 판정 금지)",
+    "node --check docs/ui-patches/2026-12-12-f2-sidebar.js 통과 로그 첨부",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록",
+    "로드 순서: 가능하면 dist/astra.min.js보다 먼저 로드해 updated_at 캡처, 늦으면 날짜 라벨 폴백"
+  ],
+  "accessibility": {
+    "aria": "목록 aria-label, 대표 항목 aria-label에 그룹·중복 개수, 활성 aria-current=page, 더 보기 aria-expanded/aria-controls",
+    "contrast": "제목 --text-2 10.95:1, 날짜·그룹 --text-caption 6.65:1",
+    "focus": ":focus-visible 2px var(--focus-ring), 중복 제거로 포커스가 사라지면 대표 항목으로 복원",
+    "keyboard": "기존 링크 탭 순서 유지, 더 보기 버튼 Enter/Space, 펼친 뒤 첫 신규 항목 포커스",
+    "prefers_reduced_motion": "스켈레톤·전환 정지",
+    "touch_target": "대화 항목·더 보기 44px 이상"
+  }
+}

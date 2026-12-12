@@ -1,0 +1,37 @@
+/* F3·F4 대비/가독성 패치 — docs/ui-patches/2026-12-12-f3-f4-contrast.css 로 제출, tokens-unified.css 다음에 로드한다.
+ * 대상: 실측 .jn-actions(opacity .62), .jn-actions button, .jn-actions .lbl, .jn-meta.
+ * 대비(WCAG, --ink 배경): 기존 액션 유효색 3.48:1 → --text-2 10.95:1, hover --text-1 17.71:1.
+ * 토큰 표기: 기존 10.5px/모바일 10px·5.38:1 → 12px·--text-caption 6.65:1, 강조 --text-2 10.95:1. */
+html.hark .jn-actions{opacity:1!important;color:var(--text-2)}
+html.hark .jn-actions button{
+  color:var(--text-2);background:transparent;border-radius:var(--r-10);
+  transition:background var(--dur-1) var(--ease),color var(--dur-1) var(--ease);
+}
+html.hark .jn-actions button svg{width:16px;height:16px}
+html.hark .jn-actions button:hover{background:var(--veil-3);color:var(--text-1)}
+html.hark .jn-actions button:active{background:var(--veil-2);color:var(--text-1)}
+html.hark .jn-actions button:focus-visible{
+  outline:2px solid var(--focus-ring);outline-offset:2px;background:var(--veil-2);color:var(--text-1);
+}
+html.hark .jn-actions button[aria-pressed="true"]{background:var(--veil-3);color:var(--iris)}
+html.hark .jn-actions .lbl{
+  color:var(--text-caption);font:550 var(--fs-caption)/1.35 var(--font-mono);letter-spacing:.02em;
+}
+html.hark .jn-meta,
+html.hark [data-assistant-turn]+.jn-meta,
+html.hark [data-assistant-turn]+div.jn-meta{
+  color:var(--text-caption)!important;
+  font:500 var(--fs-caption)/1.5 var(--font-mono)!important;
+  letter-spacing:.01em;
+}
+html.hark .jn-meta b{color:var(--text-2);font-weight:650}
+html.hark .jn-meta span{color:var(--text-caption)}
+html.hark .jn-meta span+span::before{color:var(--text-3)}
+@media (max-width:767px){
+  /* 모바일에서도 정보 표기는 12px 아래로 줄이지 않는다. */
+  html.hark .jn-meta{font-size:var(--fs-caption)!important;line-height:1.5!important}
+  html.hark .jn-actions .lbl{font-size:var(--fs-caption)}
+}
+@media (prefers-reduced-motion:reduce){
+  html.hark .jn-actions button{transition:none!important}
+}
