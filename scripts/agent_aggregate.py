@@ -292,7 +292,11 @@ def main():
     probe = load(find_in("api-probe", "probe-report.json") or "") or {}
 
     audit = {}
-    if AUDIT:
+    # 부분 측정(예: mode=audit → 프로브·UI 한쪽 누락)으로는 감사·감점 PR을 만들지 않는다.
+    complete = bool(probe.get("results")) and bool(ui)
+    if AUDIT and not complete:
+        audit = {"kind": "blind-audit", "skipped": "incomplete measurement set (probe or ui missing)"}
+    elif AUDIT:
         try:
             import agent_audit  # noqa: PLC0415
             audit = agent_audit.run_audit(ui, probe)
