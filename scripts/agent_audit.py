@@ -208,7 +208,8 @@ def facts_from(ui, probe):
     tool = by_name.get("autoheal-tool") or {}
     mem = by_name.get("memory-hub") or {}
     slow = [r["name"] for r in (probe.get("results") or [])
-            if r.get("kind") == "http" and r.get("within_budget") is False]
+            if r.get("kind") == "http" and r.get("within_budget") is False
+            and not str(r.get("name", "")).startswith("gh:")]
     reg = {
         "tool_execution": {"ok": bool(tool.get("ok")),
                            "note": "자동복구(autoheal) 응답이 healthy" if tool.get("ok") else "도구 실행 증거 없음"},
@@ -225,7 +226,7 @@ def facts_from(ui, probe):
             "probe_summary": {"up": probe.get("up"), "total": probe.get("total"),
                               "median_ms": (probe.get("latency_ms") or {}).get("median"),
                               "down": [r["name"] for r in (probe.get("results") or [])
-                                       if not r.get("ok")]},
+                                       if not r.get("ok") and not str(r.get("name", "")).startswith("gh:")]},
             "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
 

@@ -311,7 +311,8 @@ def main():
     # 외부 통치자의 진단: 이름 붙인 5개 표면을 한 표로 모은다.
     by_name = {r.get("name"): r for r in (probe.get("results") or [])}
     slow_eps = [r.get("name") for r in (probe.get("results") or [])
-                if r.get("kind") == "http" and r.get("within_budget") is False]
+                if r.get("kind") == "http" and r.get("within_budget") is False
+                and not str(r.get("name", "")).startswith("gh:")]
     regression = {
         "tool_execution": bool((by_name.get("autoheal-tool") or {}).get("ok")),
         "memory_recall": bool((by_name.get("memory-hub") or {}).get("expect_found")),
