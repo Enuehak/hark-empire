@@ -15,6 +15,7 @@ artifact per worker (kept 7 days) + job summary.
 | dept-models.yml | 모델평가부 | prompts (one per line); inputs base_url, model; secret LLM_API_KEY optional |
 | dept-ops.yml | 보안·인프라부 | URLs (uptime/latency/TLS) or repo URLs / `self` (pip-audit, npm audit, gitleaks --redact, docker build) |
 | auto-coding-ui-agent.yml | 자동 코딩 + UI | 2시간마다: desktop/mobile Playwright UI 감사 · repo-map 기반 다중 파일 AI 패치(+2회 수리 라운드) · 28개 프로브 · 블라인드 이종 AI 감사 → 검증 통과 패치/감사 요청만 `auto-govern` PR |
+| cockroach-swarm.yml | 🪳 병렬 스웜 | 4시간마다: **20개 잡 동시** — 8개 UI 샤드, 대비·터치타깃·가로넘침 4개, TTFB·바이탈 2개, 코드품질 3개, 공개 트렌드 인텔 2개, 엔드포인트 프로브 1개 → 집계가 `docs/swarm-intel/`·`govern/ops-requests/` PR. 자세히: [병렬 스웜](docs/SWARM.md) |
 
 Optional secrets: `LLM_API_KEY` (models), `EMPIRE_PAT` (clone private repos in ui/ops).
 Private repo on GitHub Free: 2,000 Actions minutes/month (each job rounds up to whole minutes).
