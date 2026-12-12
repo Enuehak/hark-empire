@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "source": "blind-audit-panel",
+ "generated": "2026-12-12T00:19:06Z",
+ "median": 94,
+ "panel": 1,
+ "actions": [
+  {
+   "kind": "fleet_deep_check",
+   "title": "[감사] 이종 AI 1종 중앙값 94점 — 감점 1건 정리",
+   "prompt": "블라인드 이종 AI 감사 패널(중앙값 94/100)이 실측으로 지적한 항목입니다. 기존 디자인·동작 토대는 유지하고, 고친 뒤 jake-agent의 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n- 일부 백엔드 연결 중단: 프로브 31개 중 28개만 정상이며, 모델 3개가 down으로 보고됐습니다. → 중단된 3개 엔드포인트를 복구하거나 트래픽에서 제외하세요.\n\n측정 원본: {\"desktop\": {\"score\": 100, \"passed\": true, \"issues\": [], \"console_errors\": 0}, \"mobile\": {\"score\": 100, \"passed\": true, \"issues\": [], \"console_errors\": 0}}",
+   "median": 94,
+   "votes": 1
+  }
+ ]
+}
