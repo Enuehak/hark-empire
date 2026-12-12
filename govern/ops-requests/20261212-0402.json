@@ -1,0 +1,46 @@
+{
+ "version": 1,
+ "source": "cockroach-swarm",
+ "generated": "2026-12-12T04:02:15Z",
+ "shards": 20,
+ "findings": 16,
+ "actions": [
+  {
+   "kind": "ui_polish",
+   "title": "[스웜] mc, workers — 결함 4건 정리",
+   "prompt": "병렬 스웜(20샤드)이 실측으로 잡은 결함입니다. 기존 동작·디자인 토대는 유지하고 고친 뒤 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 규칙을 따릅니다.\n\n- workers (desktop) 텍스트 대비 1.49:1: 가장 약한 텍스트 '차단' — AA(4.5:1) 미달 2개 → 보조 텍스트 색을 밝게(예: 4.6:1 이상)\n- workers (mobile) 텍스트 대비 1.49:1: 가장 약한 텍스트 '차단' — AA(4.5:1) 미달 2개 → 보조 텍스트 색을 밝게(예: 4.6:1 이상)\n- mc (desktop) 텍스트 대비 1.06:1: 가장 약한 텍스트 '↑' — AA(4.5:1) 미달 20개 → 보조 텍스트 색을 밝게(예: 4.6:1 이상)\n- mc (mobile) 텍스트 대비 1.06:1: 가장 약한 텍스트 '↑' — AA(4.5:1) 미달 3개 → 보조 텍스트 색을 밝게(예: 4.6:1 이상)",
+   "severity": "error",
+   "source": "cockroach-swarm",
+   "items": [
+    {
+     "severity": "error",
+     "area": "a11y",
+     "item": "workers (desktop) 텍스트 대비 1.49:1",
+     "detail": "가장 약한 텍스트 '차단' — AA(4.5:1) 미달 2개",
+     "fix": "보조 텍스트 색을 밝게(예: 4.6:1 이상)"
+    },
+    {
+     "severity": "error",
+     "area": "a11y",
+     "item": "workers (mobile) 텍스트 대비 1.49:1",
+     "detail": "가장 약한 텍스트 '차단' — AA(4.5:1) 미달 2개",
+     "fix": "보조 텍스트 색을 밝게(예: 4.6:1 이상)"
+    },
+    {
+     "severity": "error",
+     "area": "a11y",
+     "item": "mc (desktop) 텍스트 대비 1.06:1",
+     "detail": "가장 약한 텍스트 '↑' — AA(4.5:1) 미달 20개",
+     "fix": "보조 텍스트 색을 밝게(예: 4.6:1 이상)"
+    },
+    {
+     "severity": "error",
+     "area": "a11y",
+     "item": "mc (mobile) 텍스트 대비 1.06:1",
+     "detail": "가장 약한 텍스트 '↑' — AA(4.5:1) 미달 3개",
+     "fix": "보조 텍스트 색을 밝게(예: 4.6:1 이상)"
+    }
+   ]
+  }
+ ]
+}
