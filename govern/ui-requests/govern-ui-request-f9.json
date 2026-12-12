@@ -1,0 +1,85 @@
+{
+  "accessibility": {
+    "aria": "section role=complementary aria-label, 리사이저 role=separator aria-orientation=vertical aria-valuemin=실효 최소값(기본 20, 320px 클램프 반영해 동적 갱신) aria-valuemax=70 aria-valuenow=42 aria-valuetext, 닫기/복사 aria-label",
+    "contrast": "본문 17.71:1, 줄번호 5.45:1 (4.5:1 이상)",
+    "focus": "열 때 닫기 버튼 포커스, 닫을 때 이전 포커스 복원(중복 open 시에도 원래 위치 보존, 패널 내부·분리된 요소로는 복원 안 함), :focus-visible 2px 링",
+    "keyboard": "리사이저 ←→↑↓ 1%(Shift 5%), Home 최소, End 70%(ARIA 슬라이더 관례), Esc 닫기",
+    "prefers_reduced_motion": "패널 전환·리사이저 전환 정지",
+    "touch_target": "닫기·복사·리사이저 히트 영역 44px 이상"
+  },
+  "api": "JakeArtifact.open({title, kind, html}) | JakeArtifact.open({title, kind:'code', code, lang}); JakeArtifact.close(); Shiki는 window.JakeShiki(code,lang) 훅 제공 시 사용, 없으면 이스케이프 평문+줄번호 폴백; 코드 복사는 원문 보관본 사용(innerText 줄번호 혼입 없음), 클립보드 API 없으면 textarea+execCommand 폴백 후 성공/실패 피드백",
+  "defect": "F9",
+  "depends_on": [
+    "docs/ui-patches/tokens-unified.css"
+  ],
+  "expected_metrics": {
+    "artifact_panel_count": {
+      "after": 1,
+      "before": 0
+    },
+    "body_contrast": {
+      "after": "17.71:1 (--text-1 on --ink)"
+    },
+    "code_line_number_contrast": {
+      "after": "5.45:1 (--text-3 on --ink)"
+    },
+    "desktop_width": {
+      "at_1440_px": 605,
+      "at_1920_px": 806,
+      "default_pct": 42,
+      "max_pct": 70,
+      "min_px": 320,
+      "note": "앱 전체 폭 기준 42% 계산값(1440*.42=604.8, 1920*.42=806.4), clamp(320px,42%,70%)"
+    },
+    "mobile_390": {
+      "mode": "fixed inset-0 z-50 풀시트 + safe-area",
+      "width_px": 390
+    },
+    "page_horizontal_scroll_px": {
+      "after": 0,
+      "note": "패널 min-width:0 + 코드 pre 내부 overflow-x:auto만, 적용 후 실측 필요"
+    },
+    "touch_target_px": {
+      "close": 44,
+      "copy": 44,
+      "resizer_hit_area": 44
+    }
+  },
+  "gate_checks": [
+    "경로 허용: docs/ui-patches/ (허용 경로 docs/ 하위)",
+    "비밀값 0건: 패치 내 토큰·키·비밀번호 없음",
+    "ruff --select E9,F63,F7,F82: Python 파일 없음, 해당 없음으로 기록",
+    "JS 문법: node --check 통과 (제출 전 로그 첨부)",
+    "계약 하네스: 54/54 통과 (run-fixed.log), 콘솔 에러 0건",
+    "하드코딩 색상: CSS/JS 본문 0건 (전부 var(--*) 참조)",
+    "스크린샷: 1440x900 패널 열림·390x844 풀시트 전후 첨부 필요 (미첨부 시 완료 판정 금지)"
+  ],
+  "id": "ui-2026-12-12-f9-artifact-split",
+  "measured_before": {
+    "app_structure": ".jn-app > aside.jn-side(264px) + main.jn-main, 패널 삽입 지점은 .jn-main 형제",
+    "artifact_keyword_hits": "HTML/CSS 'artifact' 0건",
+    "artifact_panel_count": 0,
+    "source": "https://jakebot.v6.army/ HTML/CSS 실측 2026-12-12"
+  },
+  "patch_file": "docs/ui-patches/2026-12-12-f9-artifact-split.css",
+  "patch_files": [
+    "docs/ui-patches/2026-12-12-f9-artifact-split.css",
+    "docs/ui-patches/2026-12-12-f9-artifact-split.js"
+  ],
+  "target_path": "docs/ui-patches/2026-12-12-f9-artifact-split.css",
+  "title": "F9 아티팩트 스플릿 패널 신규 (데스크톱 42% 리사이저, 모바일 풀시트)",
+  "contract_verification": {
+    "harness": "measurements/artifact-harness/test.mjs (Node+jsdom, 라이브 DOM 구조 흉내)",
+    "result": "54/54 통과 (수정 전 52/54), 로그 measurements/artifact-harness/run-fixed.log",
+    "fixes_2026_12_12": [
+      "중복 open 시 lastFocus 보존 + close 복원 가드(isConnected·패널 내부 제외)",
+      "모바일(≤767px) open 시 setPct 생략 — aria-valuenow 42→70 오염 방지",
+      ".jn-main 바로 다음 형제로 삽입 (.jn-app 없어도 #modal 뒤로 밀리지 않음)",
+      "Home=최소·End=최대 ARIA 관례 교체",
+      "실효 최소값(320px 클램프)을 aria-valuemin에 동적 반영 (예: 1440px에서 22)",
+      "복사 원문 보관 + 클립보드 폴백·실패 피드백, Shiki .line 줄번호 CSS(:is(.jn-line,.line))",
+      "setPointerCapture 예외 방어"
+    ],
+    "static_checks": "node --check 통과, 하드코딩 hex 0건, 사용 변수 30개 중 미정의 0건"
+  }
+}
