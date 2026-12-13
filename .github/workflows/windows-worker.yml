@@ -66,8 +66,8 @@ jobs:
           $console = @(
             '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
             '$OutputEncoding = [Console]::OutputEncoding',
-            "$ProgressPreference = 'SilentlyContinue'",
-            "$ErrorActionPreference = 'Continue'"
+            '$ProgressPreference = ''SilentlyContinue''',
+            '$ErrorActionPreference = ''Continue'''
           ) -join "`r`n"
           if ($env:WW_SHELL -eq 'cmd') {
             $body = "@echo off`r`nchcp 65001 >nul`r`n" + $env:WW_COMMAND
