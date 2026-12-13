@@ -1,0 +1,212 @@
+name: "🪟 윈도우 워커 (windows-worker)"
+run-name: "windows-worker · ${{ inputs.task_id || 'adhoc' }} · ${{ inputs.shell }}"
+
+# A real Windows machine on demand (windows-latest = 4 vCPU / 16 GB RAM).
+# Nothing runs on this workflow until an explicit dispatch — no schedule, no push trigger.
+# The VPS only sends the job; execution and RAM happen on GitHub's Windows runner.
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: "Task id — result artifact is windows-result-<task_id> (blank = run-<run_id>)"
+        type: string
+        required: false
+        default: ""
+      command:
+        description: "Script/command to run on Windows (PowerShell or cmd, per 'shell')"
+        type: string
+        required: true
+      shell:
+        description: "Interpreter for the command"
+        type: choice
+        options:
+          - powershell
+          - cmd
+        default: powershell
+      timeout_minutes:
+        description: "Max runtime for the command in minutes (1-45, default 15)"
+        type: string
+        required: false
+        default: "15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-worker-${{ inputs.task_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: "windows-latest · ${{ inputs.shell }}"
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      WW_TASK_ID: ${{ inputs.task_id }}
+      WW_COMMAND: ${{ inputs.command }}
+      WW_SHELL: ${{ inputs.shell }}
+      WW_TIMEOUT: ${{ inputs.timeout_minutes }}
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - name: Prepare — slug, script file, real OS info
+        id: prep
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmp = $env:RUNNER_TEMP
+          # artifact-safe slug; never empty, never longer than 40 chars
+          $slug = ($env:WW_TASK_ID -replace '[^A-Za-z0-9._-]', '-').Trim('-')
+          if (-not $slug) { $slug = 'run-' + $env:GITHUB_RUN_ID }
+          if ($slug.Length -gt 40) { $slug = $slug.Substring(0, 40) }
+
+          # Write the requested command to a file so quoting/newlines survive untouched.
+          # UTF-8 with BOM so Windows PowerShell 5.1 does not mangle Korean text.
+          $utf8bom = New-Object System.Text.UTF8Encoding($true)
+          $console = @(
+            '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
+            '$OutputEncoding = [Console]::OutputEncoding',
+            "$ProgressPreference = 'SilentlyContinue'",
+            "$ErrorActionPreference = 'Continue'"
+          ) -join "`r`n"
+          if ($env:WW_SHELL -eq 'cmd') {
+            $body = "@echo off`r`nchcp 65001 >nul`r`n" + $env:WW_COMMAND
+            [System.IO.File]::WriteAllText((Join-Path $tmp 'task.cmd'), $body, $utf8bom)
+          } else {
+            [System.IO.File]::WriteAllText((Join-Path $tmp 'task.ps1'), $console + "`r`n" + $env:WW_COMMAND, $utf8bom)
+          }
+
+          $os = Get-CimInstance Win32_OperatingSystem
+          $cs = Get-CimInstance Win32_ComputerSystem
+          $info = [ordered]@{
+            hostname   = $env:COMPUTERNAME
+            os_caption = $os.Caption
+            os_version = $os.Version
+            os_build   = $os.BuildNumber
+            arch       = $env:PROCESSOR_ARCHITECTURE
+            cpu_count  = $cs.NumberOfLogicalProcessors
+            ram_gb     = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
+            ps_version = $PSVersionTable.PSVersion.ToString()
+            shell      = $env:WW_SHELL
+            runner     = $env:RUNNER_NAME
+            image      = $env:ImageOS
+            node       = (& node --version 2>$null) -join ''
+            python     = (& python --version 2>$null) -join ''
+            git        = (& git --version 2>$null) -join ''
+            started_utc = (Get-Date).ToUniversalTime().ToString('s') + 'Z'
+          }
+          $info.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" } |
+            Set-Content -Path (Join-Path $tmp 'env.txt') -Encoding UTF8
+          foreach ($k in $info.Keys) { Write-Output "env: $k=$($info[$k])" }
+
+          "task_slug=$slug" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Execute — ${{ inputs.shell }} with timeout watchdog
+        id: exec
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $tmp = $env:RUNNER_TEMP
+
+          $limit = 15
+          [void][int]::TryParse(($env:WW_TIMEOUT -replace '\s', ''), [ref]$limit)
+          if ($limit -lt 1) { $limit = 1 }
+          if ($limit -gt 45) { $limit = 45 }
+
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.UseShellExecute = $false
+          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+          $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+          $psi.WorkingDirectory = (Get-Location).Path
+          if ($env:WW_SHELL -eq 'cmd') {
+            $psi.FileName = "$env:ComSpec"
+            $psi.Arguments = '/d /s /c ""' + (Join-Path $tmp 'task.cmd') + '""'
+          } else {
+            $psi.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+            $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $tmp 'task.ps1') + '"'
+          }
+
+          Write-Output "== running ($env:WW_SHELL, limit ${limit}m) =="
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $p = [System.Diagnostics.Process]::Start($psi)
+          # read both pipes asynchronously so a chatty child cannot deadlock us
+          $soTask = $p.StandardOutput.ReadToEndAsync()
+          $seTask = $p.StandardError.ReadToEndAsync()
+          $timedOut = -not $p.WaitForExit($limit * 60000)
+          if ($timedOut) {
+            try { $p.Kill($true) } catch { try { $p.Kill() } catch {} }
+            [void]$p.WaitForExit(10000)
+          }
+          $sw.Stop()
+
+          $stdout = [string]$soTask.Result
+          $stderr = [string]$seTask.Result
+          $code = if ($timedOut) { 124 } else { $p.ExitCode }
+          $secs = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+
+          Set-Content -Path (Join-Path $tmp 'stdout.txt') -Value $stdout -Encoding UTF8
+          Set-Content -Path (Join-Path $tmp 'stderr.txt') -Value $stderr -Encoding UTF8
+          "exit_code=$code" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "duration_s=$secs" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "timed_out=$($timedOut.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+          Write-Output '---- stdout ----'
+          Write-Output $stdout
+          if ($stderr.Trim()) {
+            Write-Output '---- stderr ----'
+            Write-Output $stderr
+          }
+          Write-Output "== done: exit_code=$code elapsed=${secs}s timed_out=$timedOut =="
+
+          $summary = @(
+            '# 🪟 windows-worker',
+            '',
+            "- task: ``$($env:WW_TASK_ID)``",
+            "- shell: $($env:WW_SHELL)",
+            "- exit code: **$code**$(if ($timedOut) { ' (timed out)' } else { '' })",
+            "- elapsed: ${secs}s",
+            '',
+            '## stdout',
+            '```',
+            $stdout.TrimEnd(),
+            '```'
+          )
+          if ($stderr.Trim()) { $summary += @('', '## stderr', '```', $stderr.TrimEnd(), '```') }
+          $summary -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Write result.json + upload artifact
+        if: always()
+        shell: powershell
+        run: |
+          $tmp = $env:RUNNER_TEMP
+          $dir = Join-Path $tmp 'artifact'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          foreach ($f in @('stdout.txt', 'stderr.txt', 'env.txt', 'task.ps1', 'task.cmd')) {
+            $src = Join-Path $tmp $f
+            if (Test-Path $src) { Copy-Item $src (Join-Path $dir $f) }
+          }
+          $res = [ordered]@{
+            task_id    = $env:WW_TASK_ID
+            slug       = '${{ steps.prep.outputs.task_slug }}'
+            shell      = $env:WW_SHELL
+            exit_code  = '${{ steps.exec.outputs.exit_code }}'
+            timed_out  = '${{ steps.exec.outputs.timed_out }}'
+            duration_s = '${{ steps.exec.outputs.duration_s }}'
+            run_id     = $env:GITHUB_RUN_ID
+            run_url    = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
+            finished_utc = (Get-Date).ToUniversalTime().ToString('s') + 'Z'
+          }
+          $res | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $dir 'result.json') -Encoding UTF8
+          Get-Content (Join-Path $dir 'result.json')
+
+      - name: Upload result artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-result-${{ steps.prep.outputs.task_slug }}
+          path: ${{ runner.temp }}/artifact
+          if-no-files-found: warn
+          retention-days: 7
