@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "source": "blind-audit-panel",
+ "generated": "2026-12-13T11:15:08Z",
+ "median": 55,
+ "panel": 1,
+ "actions": [
+  {
+   "kind": "fleet_deep_check",
+   "title": "[감사] 이종 AI 1종 중앙값 55점 — 감점 5건 정리",
+   "prompt": "블라인드 이종 AI 감사 패널(중앙값 55/100)이 실측으로 지적한 항목입니다. 기존 디자인·동작 토대는 유지하고, 고친 뒤 jake-agent의 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n- 모바일 주요 화면 502: 모바일 감사에서 홈과 새 대화 화면이 모두 HTTP 502였고, UI 감사 점수는 68점으로 실패했습니다. → 모바일 요청에서 두 경로가 200으로 응답하도록 라우팅과 게이트웨이를 수정하세요.\n- 새 대화 응답 누락: 새 대화 화면은 HTTP 200이지만 answered_ok와 expected_marker_found가 모두 false입니다. → 새 대화 화면의 응답과 필수 마커 반환을 수정하세요.\n- 채팅 홈 응답 누락: 홈은 HTTP 200이지만 answered_ok와 expected_marker_found가 모두 false입니다. → 홈 응답 생성 및 필수 마커 반환을 수정하세요.\n- 프로브 일부 다운: 31개 중 21개만 정상이며 home, chat-new 및 console·deerflow 관련 5개 엔드포인트가 다운으로 보고됐습니다. → 다운으로 보고된 7개 프로브 대상의 라우팅과 가용성을 복구하세요.\n- 화면 대비 기준 미달: 데스크톱과 모바일 모두 'Refresh page' 텍스트 대비가 4.38:1로 AA 기준 4.6:1에 미달했습니다. → 'Refresh page' 텍스트 색을 조정해 대비를 4.6:1 이상으로 높이세요.\n\n측정 원본: {\"desktop\": {\"score\": 68, \"passed\": false, \"issues\": [\"/: HTTP 200, expected marker 'DeerFlow'\", \"/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'\", \"chat (desktop): text contrast 4.38:1 for 'Refresh page' (AA needs 4.6:1)\"], \"console_errors\": 0}, \"mobile\": {\"score\": 68, \"passed\": false, \"issues\": [\"/: HTTP 502 (HTTP Error 502: Bad Gateway)\", \"/workspace/chats/new: HTTP 502 (HTTP Error 502: Bad Gateway)\", \"chat (mobile): text contrast 4.38:1 for 'Refresh page' (AA needs 4.6:1)\"], \"console_errors\": 0}}",
+   "median": 55,
+   "votes": 1
+  }
+ ]
+}
