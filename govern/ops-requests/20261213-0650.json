@@ -1,0 +1,16 @@
+{
+ "version": 1,
+ "source": "blind-audit-panel",
+ "generated": "2026-12-13T06:50:12Z",
+ "median": 58,
+ "panel": 1,
+ "actions": [
+  {
+   "kind": "fleet_deep_check",
+   "title": "[감사] 이종 AI 1종 중앙값 58점 — 감점 4건 정리",
+   "prompt": "블라인드 이종 AI 감사 패널(중앙값 58/100)이 실측으로 지적한 항목입니다. 기존 디자인·동작 토대는 유지하고, 고친 뒤 jake-agent의 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n- UI 감사 실패: 데스크톱·모바일 점수가 모두 68이며, 두 화면에서 Refresh page 텍스트 대비가 4.38:1로 AA 기준 4.6:1에 미달합니다. → Refresh page 텍스트 색상을 조정해 대비를 최소 4.6:1로 높이세요.\n- 새 대화 화면 응답 실패: B는 HTTP 200이지만 answered_ok와 expected_marker_found가 모두 false입니다. → 새 대화 화면이 정상 응답하고 기대 마커를 포함하도록 수정하세요.\n- 일부 프로브 다운: probe_summary에서 31개 중 21개만 up이며 home, chat-new, console-stats, console-runs, deerflow:models, deerflow:openapi, deerflow:capabilities가 down입니다. → 다운된 7개 엔드포인트의 응답 상태를 복구하세요.\n- 첫 화면 응답 실패: A는 HTTP 200이지만 answered_ok와 expected_marker_found가 모두 false입니다. → 첫 화면 응답이 정상적으로 렌더링되고 기대 마커가 표시되도록 수정하세요.\n\n측정 원본: {\"desktop\": {\"score\": 68, \"passed\": false, \"issues\": [\"/: HTTP 200, expected marker 'DeerFlow'\", \"/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'\", \"chat (desktop): text contrast 4.38:1 for 'Refresh page' (AA needs 4.6:1)\"], \"console_errors\": 0}, \"mobile\": {\"score\": 68, \"passed\": false, \"issues\": [\"/: HTTP 200, expected marker 'DeerFlow'\", \"/workspace/chats/new: HTTP 200, expected marker 'DeerFlow'\", \"chat (mobile): text contrast 4.38:1 for 'Refresh page' (AA needs 4.6:1)\"], \"console_errors\": 0}}",
+   "median": 58,
+   "votes": 1
+  }
+ ]
+}
