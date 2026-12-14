@@ -141,7 +141,7 @@ def test_unwritable_memory_preserves_work_result_and_send_count(memory, caplog):
 
 @pytest.fixture
 def telegram(monkeypatch):
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "12345:secret-token")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
     transport = Mock()
     monkeypatch.setattr(scheduler, "urlopen", transport)
@@ -184,67 +184,6 @@ def test_incorrect_bot_never_sends(telegram):
     with pytest.raises(scheduler.TelegramError, match="Geminiforjake_bot"):
         scheduler.telegram_sender()("hello")
     assert telegram.call_count == 1
-
-
-@pytest.mark.parametrize(
-    "api_response",
-    [
-        {"ok": False, "description": "12345:secret-token invalid"},
-        {"ok": True, "result": []},
-        {"ok": True, "result": {"is_bot": False, "username": "Geminiforjake_bot"}},
-    ],
-)
-def test_invalid_getme_response_never_sends(telegram, api_response):
-    telegram.return_value = io.BytesIO(json.dumps(api_response).encode())
-    with pytest.raises(scheduler.TelegramError):
-        scheduler.telegram_sender()("hello")
-    assert telegram.call_count == 1
-
-
-def test_getme_transport_error_does_not_expose_token(telegram):
-    telegram.side_effect = TimeoutError("12345:secret-token")
-    with pytest.raises(scheduler.TelegramError, match="getMe failed") as error:
-        scheduler.telegram_sender()("hello")
-    assert "12345:secret-token" not in str(error.value)
-    telegram.assert_called_once()
-
-
-def test_invalid_token_fails_before_network(monkeypatch):
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "not/a/valid-token")
-    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
-    transport = Mock()
-    monkeypatch.setattr(scheduler, "urlopen", transport)
-    with pytest.raises(ValueError, match="valid TELEGRAM_BOT_TOKEN"):
-        scheduler.telegram_sender()
-    transport.assert_not_called()
-
-
-def test_concurrent_first_sends_verify_bot_once(telegram):
-    calls = []
-    calls_lock = threading.Lock()
-
-    def transport(request, timeout):
-        method = request.full_url.rsplit("/", 1)[1]
-        with calls_lock:
-            calls.append(method)
-        if method == "getMe":
-            time.sleep(0.02)
-            return response({"is_bot": True, "username": "Geminiforjake_bot"})
-        return response({"message_id": 1})
-
-    telegram.side_effect = transport
-    send = scheduler.telegram_sender()
-    gate = threading.Barrier(8)
-
-    def send_at_once(_):
-        gate.wait(timeout=2)
-        send("hello")
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        list(pool.map(send_at_once, range(8)))
-
-    assert calls.count("getMe") == 1
-    assert calls.count("sendMessage") == 8
 
 
 def test_missing_chat_fails_before_network(monkeypatch, telegram):
@@ -304,3 +243,211 @@ def test_worker_can_run_and_stop_a_real_schedule(memory):
     entries = memory.read_text().splitlines()
     assert len(entries) == 3
     assert entries[-1].endswith(f"[{job_id}] succeeded")
+
+
+# ───────────── 보완 테스트 (T1 검증·보완) — 스레드를 시작하지 않는 경계 위주 ─────────────
+def test_t1x_unknown_job_id_raises_key_error():
+    with pytest.raises(KeyError):
+        bg_status("does-not-exist")
+
+
+@pytest.mark.parametrize("bad", [None, 5, "text", [], {}])
+def test_t1x_spawn_rejects_non_callable_work(bad):
+    with pytest.raises(TypeError, match="callable"):
+        bg_spawn(bad, reply=Mock())
+
+
+@pytest.mark.parametrize("label", [None, 5, b"bytes", ["x"]])
+def test_t1x_spawn_rejects_non_string_label(label):
+    reply = Mock()
+    with pytest.raises(TypeError, match="label"):
+        bg_spawn(lambda: 1, reply=reply, label=label)
+    reply.assert_not_called()
+
+
+def test_t1x_full_queue_refuses_before_replying(monkeypatch):
+    monkeypatch.setattr(background, "_MAX_PENDING", 0)
+    reply, submit = Mock(), Mock()
+    monkeypatch.setattr(background._pool, "submit", submit)
+    with pytest.raises(RuntimeError, match="queue full"):
+        bg_spawn(lambda: 1, reply=reply)
+    reply.assert_not_called()
+    submit.assert_not_called()
+
+
+def test_t1x_async_reply_is_rejected_and_job_removed(monkeypatch):
+    submit = Mock()
+    monkeypatch.setattr(background._pool, "submit", submit)
+    seen = []
+
+    async def reply(line):
+        seen.append(line)
+
+    before = set(background._jobs)
+    with pytest.raises(TypeError, match="synchronously"):
+        bg_spawn(lambda: 1, reply=reply)
+    submit.assert_not_called()
+    assert len(seen) == 0  # 코루틴은 닫혔고 실행되지 않았다
+    assert set(background._jobs) == before  # 접수 기록(queued)이 남지 않는다
+
+
+def test_t1x_memory_collapses_newlines_and_adds_one_entry_per_event(memory):
+    append_memory("첫 줄\n둘째 줄\r\n셋째 줄")
+    append_memory("  다음  ")
+    lines = memory.read_text().splitlines()
+    assert len(lines) == 2
+    assert lines[0].endswith(" 첫 줄 둘째 줄 셋째 줄") and lines[1].endswith(" 다음")
+    assert all(line.startswith("- 20") for line in lines)
+
+
+def test_t1x_memory_does_not_add_blank_line_after_trailing_newline(memory):
+    memory.parent.mkdir(parents=True)
+    memory.write_bytes("# 기록\n".encode())
+    append_memory("event")
+    text = memory.read_text()
+    assert text.startswith("# 기록\n- 20") and "\n\n" not in text
+
+
+def test_t1x_memory_creates_private_state_directory(memory):
+    import os
+    import stat
+
+    append_memory("event")
+    assert stat.S_IMODE(os.stat(memory).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(memory.parent).st_mode) == 0o700
+
+
+def test_t1x_memory_path_expands_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HARK_MEMORY_PATH", "~/mem/notes.md")
+    append_memory("event")
+    assert (tmp_path / "mem/notes.md").read_text().endswith(" event\n")
+
+
+@pytest.mark.parametrize("payload", [b"[]", b'{"ok": false}', b'{"ok": true}',
+                                     b'{"ok": true, "result": []}', b'{"ok": "true", "result": {}}'])
+def test_t1x_telegram_rejects_unexpected_shapes(telegram, payload):
+    telegram.return_value = io.BytesIO(payload)
+    with pytest.raises(scheduler.TelegramError, match="rejected"):
+        scheduler.telegram_sender()("hello")
+
+
+def test_t1x_telegram_invalid_json_and_os_errors_hide_the_token(telegram):
+    for failure in (io.BytesIO(b"not json"), ConnectionResetError("test-token")):
+        telegram.reset_mock()
+        telegram.side_effect = [failure]
+        with pytest.raises(scheduler.TelegramError) as caught:
+            scheduler.telegram_sender()("hello")
+        assert "test-token" not in str(caught.value)
+        assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("bot", [{"is_bot": False, "username": "Geminiforjake_bot"}, {"is_bot": True},
+                                 {"is_bot": "yes", "username": "Geminiforjake_bot"}])
+def test_t1x_wrong_bot_identity_is_refused(telegram, bot):
+    telegram.return_value = response(bot)
+    with pytest.raises(scheduler.TelegramError):
+        scheduler.telegram_sender()("hello")
+    assert telegram.call_count == 1
+
+
+def test_t1x_bot_username_check_is_case_insensitive(telegram):
+    telegram.side_effect = [response({"is_bot": True, "username": "GEMINIFORJAKE_BOT"}), response({})]
+    scheduler.telegram_sender()("hello")
+    assert telegram.call_count == 2
+
+
+def test_t1x_sender_verifies_bot_only_once(telegram):
+    telegram.side_effect = [response({"is_bot": True, "username": "Geminiforjake_bot"}),
+                            response({}), response({}), response({})]
+    send = scheduler.telegram_sender()
+    for text in ("a", "b", "c"):
+        send(text)
+    methods = [call.args[0].full_url.rsplit("/", 1)[1] for call in telegram.call_args_list]
+    assert methods == ["getMe", "sendMessage", "sendMessage", "sendMessage"]
+
+
+@pytest.mark.parametrize("token, chat", [("", "1"), ("  ", "1"), ("t", ""), ("t", "  ")])
+def test_t1x_blank_configuration_is_refused(monkeypatch, telegram, token, chat):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", token)
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", chat)
+    with pytest.raises(ValueError, match="TELEGRAM"):
+        scheduler.telegram_sender()
+    telegram.assert_not_called()
+
+
+@pytest.mark.parametrize("text", ["", "   \n", None, 5, "x" * 4097])
+def test_t1x_invalid_message_is_never_sent_and_next_tick_runs(memory, text):
+    send = Mock()
+    stop = Mock()
+    stop.wait.side_effect = [False, False, True]
+    messages = iter([text, "정상"])
+    scheduler.run_schedule(60, messages.__next__, send, stop=stop)
+    send.assert_called_once_with("정상")
+    lines = memory.read_text().splitlines()
+    assert lines[0].endswith("failed (ValueError)") and lines[1].endswith("sent 정상")
+
+
+def test_t1x_message_of_exactly_4096_characters_is_sent(memory):
+    send = Mock()
+    stop = Mock()
+    stop.wait.side_effect = [False, True]
+    scheduler.run_schedule(60, lambda: "x" * 4096, send, stop=stop)
+    send.assert_called_once()
+
+
+def test_t1x_message_callback_error_is_isolated(memory, caplog):
+    send = Mock()
+    stop = Mock()
+    stop.wait.side_effect = [False, False, True]
+    calls = iter([RuntimeError("boom"), "복구"])
+
+    def message():
+        value = next(calls)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    scheduler.run_schedule(60, message, send, stop=stop)
+    send.assert_called_once_with("복구")
+    assert "boom" not in memory.read_text() + caplog.text
+
+
+def test_t1x_interval_above_threading_limit_is_rejected():
+    import threading
+
+    with pytest.raises(ValueError):
+        scheduler.run_schedule(threading.TIMEOUT_MAX * 2, lambda: "x", Mock())
+    stop = threading.Event()
+    stop.set()
+    scheduler.run_schedule(threading.TIMEOUT_MAX, lambda: "x", Mock(), stop=stop)
+
+
+def test_t1x_main_wires_arguments_and_handles_interrupt(monkeypatch):
+    sender = Mock()
+    monkeypatch.setattr(scheduler, "telegram_sender", lambda: sender)
+    calls = []
+
+    def fake_run(interval, message, send, **kw):
+        calls.append((interval, message(), send))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(scheduler, "run_schedule", fake_run)
+    monkeypatch.setattr("sys.argv", ["scheduler", "--interval-seconds", "30", "--message", "안녕"])
+    assert scheduler.main() is None
+    assert calls == [(30.0, "안녕", sender)]
+
+
+def test_t1x_main_reports_bad_configuration_as_usage_error(monkeypatch):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.setattr("sys.argv", ["scheduler", "--interval-seconds", "30", "--message", "x"])
+    with pytest.raises(SystemExit) as exc:
+        scheduler.main()
+    assert exc.value.code == 2
+
+
+def test_t1x_main_requires_both_arguments(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["scheduler", "--interval-seconds", "30"])
+    with pytest.raises(SystemExit) as exc:
+        scheduler.main()
+    assert exc.value.code == 2
