@@ -1,20 +1,27 @@
 """보안·인프라부: URL targets -> uptime/latency/TLS checks. Repo targets (github URL[#branch], or 'self' = this repo)
 -> pip-audit, npm audit, gitleaks (redacted), docker build test (no push)."""
-import json, os, re, socket, ssl, subprocess, time, pathlib, statistics, datetime, urllib.parse
+import json, math, os, re, socket, ssl, subprocess, time, pathlib, statistics, datetime, urllib.parse
 from common import OUT, TASK, TARGETS, finish
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True)
 TLS_WARN_DAYS = 14  # 인증서 만료 D-14 이내면 경고
 
 
 def tls_days_left(not_after, now=None):
-    """만료까지 남은 일수(내림). not_after 와 now 는 둘 다 UTC naive datetime."""
-    now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    """만료까지 남은 일수(내림). naive/aware datetime 을 모두 받아 UTC naive 로 맞춰 비교한다."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    if now.tzinfo is not None:
+        now = now.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    if not_after.tzinfo is not None:
+        not_after = not_after.astimezone(datetime.timezone.utc).replace(tzinfo=None)
     return (not_after - now).days
 
 
 def tls_status(days_left, warn_days=TLS_WARN_DAYS):
-    """ok / warn(D-14 이내) / expired(0일 미만) / unknown(값 없음·숫자 아님)."""
+    """ok / warn(D-14 이내) / expired(0일 미만) / unknown(값 없음·숫자 아님·무한/NaN)."""
     if isinstance(days_left, bool) or not isinstance(days_left, (int, float)):
+        return "unknown"
+    if not math.isfinite(days_left):
+        # NaN 은 모든 비교가 False 라 조용히 ok 로 새어 나간다. 모르는 값은 모른다고 남긴다.
         return "unknown"
     if days_left < 0:
         return "expired"
@@ -26,6 +33,8 @@ def tls_line(res):
     if "tls_days_left" not in res:
         return f"- TLS: error: {res.get('tls_error', 'unknown')}"
     days, status = res["tls_days_left"], res.get("tls_status") or tls_status(res["tls_days_left"])
+    if status == "unknown":
+        return f"- TLS: unknown ({days})"
     if status == "expired":
         return f"- TLS: 🚨 만료됨 ({days} days left)"
     if status == "warn":
