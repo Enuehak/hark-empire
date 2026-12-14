@@ -602,5 +602,17 @@ def main():
     print(md)
 
 
+def failure_cause_lines(records):
+    """Markdown lines summarizing shard failure causes (empty if none)."""
+    counts = failure_cause_counts(records)
+    total = sum(counts.values())
+    if not total:
+        return []
+    labels = {"timeout": "타임아웃", "network": "네트워크",
+              "selector": "셀렉터 불일치", "other": "기타"}
+    parts = [f"{labels[k]} {v}건" for k, v in counts.items() if v]
+    return [f"샤드 실패 {total}건 원인: " + " · ".join(parts)]
+
+
 if __name__ == "__main__":
     main()
