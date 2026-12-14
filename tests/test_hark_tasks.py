@@ -284,6 +284,68 @@ def test_already_stopped_schedule_is_idle(memory):
     assert not memory.exists()
 
 
+def test_full_queue_is_refused_before_the_reply(monkeypatch):
+    submit = Mock()
+    monkeypatch.setattr(background._pool, "submit", submit)
+    monkeypatch.setattr(background, "_jobs", {})
+    monkeypatch.setattr(background, "_finished", deque())
+    monkeypatch.setattr(background, "_MAX_PENDING", 0)
+    reply = Mock()
+    with pytest.raises(RuntimeError, match="queue full"):
+        bg_spawn(Mock(), reply=reply)
+    reply.assert_not_called()
+    submit.assert_not_called()
+    assert background._jobs == {}
+
+
+class _Awaitable:
+    def __await__(self):
+        yield
+
+
+def test_awaitable_reply_that_is_not_a_coroutine_is_still_refused(monkeypatch):
+    submit = Mock()
+    monkeypatch.setattr(background._pool, "submit", submit)
+    monkeypatch.setattr(background, "_jobs", {})
+    monkeypatch.setattr(background, "_finished", deque())
+    with pytest.raises(TypeError, match="synchronously"):
+        bg_spawn(Mock(), reply=lambda _line: _Awaitable())
+    submit.assert_not_called()
+    assert background._jobs == {}
+
+
+def test_async_reply_function_is_refused(monkeypatch):
+    submit = Mock()
+    monkeypatch.setattr(background._pool, "submit", submit)
+    monkeypatch.setattr(background, "_jobs", {})
+    monkeypatch.setattr(background, "_finished", deque())
+
+    async def reply(_line):
+        return None
+
+    with pytest.raises(TypeError, match="synchronously"):
+        bg_spawn(Mock(), reply=reply)
+    submit.assert_not_called()
+
+
+def test_message_limit_counts_utf16_units(telegram, memory):
+    telegram.side_effect = [
+        response({"is_bot": True, "username": "Geminiforjake_bot"}),
+        response({"message_id": 1}),
+    ]
+    stop = Mock()
+    stop.wait.side_effect = [False, False, True]
+    messages = iter(["\U0001f600" * 2048, "\U0001f600" * 2049])
+    scheduler.run_schedule(5, messages.__next__, scheduler.telegram_sender(), stop=stop)
+    sent = [json.loads(call.args[0].data) for call in telegram.call_args_list
+            if call.args[0].full_url.endswith("sendMessage")]
+    # 2048 code points = 4096 UTF-16 units (허용), 2049 = 4098 units (거부)
+    assert sent == [{"chat_id": "123", "text": "\U0001f600" * 2048}]
+    history = memory.read_text()
+    assert history.count("failed (ValueError)") == 1
+    assert history.count("sent ") == 1
+
+
 def test_worker_can_run_and_stop_a_real_schedule(memory):
     stop = threading.Event()
     sent = []
