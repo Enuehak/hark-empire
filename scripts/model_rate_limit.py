@@ -40,9 +40,22 @@ class TokenBudget:
         self.used += tokens
 
 
+MESSAGE_FRAME_BYTES = 16
+PAYLOAD_OVERHEAD_BYTES = 32
+
+
 def request_cost(messages):
     # UTF-8 bytes plus framing and completion allowance. An estimate, not provider tokenization.
-    return MAX_COMPLETION_TOKENS + 32 + sum(16 + len(m["content"].encode("utf-8")) for m in messages)
+    # A broken message (missing/None/non-string content) adds its frame only — never an exception.
+    total = MAX_COMPLETION_TOKENS + PAYLOAD_OVERHEAD_BYTES
+    for message in messages or ():
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        total += MESSAGE_FRAME_BYTES
+        if isinstance(content, str):
+            total += len(content.encode("utf-8"))
+    return total
 
 
 def retry_after_seconds(value, *, now=time.time):

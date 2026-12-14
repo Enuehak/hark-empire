@@ -143,3 +143,38 @@ class RateLimitTests(unittest.TestCase):
             self.post(send)
         self.assertEqual(self.budget.used, 600)
         send.assert_called_once()
+
+    # --- T10: request_cost() with None / missing / non-string content ---
+
+    def test_request_cost_none_content_is_zero_bytes(self):
+        self.assertEqual(request_cost([{"content": None}]), 512 + 32 + 16)
+
+    def test_request_cost_missing_content_key_counts_only_the_frame(self):
+        self.assertEqual(request_cost([{}]), 512 + 32 + 16)
+
+    def test_request_cost_non_string_content_is_zero_bytes(self):
+        for content in (123, 1.5, True, ["a"], {"text": "a"}, b"abc"):
+            with self.subTest(content=content):
+                self.assertEqual(request_cost([{"content": content}]), 512 + 32 + 16)
+
+    def test_request_cost_empty_and_none_messages(self):
+        self.assertEqual(request_cost([]), 512 + 32)
+        self.assertEqual(request_cost(None), 512 + 32)
+
+    def test_request_cost_ignores_non_dict_messages(self):
+        messages = ["plain text", None, 3, {"content": "a"}]
+        self.assertEqual(request_cost(messages), 512 + 32 + 16 + 1)
+
+    def test_request_cost_mixed_messages_adds_utf8_bytes_only_for_strings(self):
+        messages = [{"content": "한글"}, {"content": None}, {}, {"content": 5}]
+        self.assertEqual(request_cost(messages), 512 + 32 + 16 + 6 + 16 + 16 + 16)
+
+    def test_request_cost_frame_and_constants_are_pinned(self):
+        self.assertEqual(request_cost([{"content": "a"}]) - request_cost([]), 16 + 1)
+        self.assertEqual(request_cost([]), 512 + 32)
+
+    def test_request_cost_does_not_change_the_messages_list(self):
+        messages = [{"content": "hi"}, {"content": None}]
+        before = [dict(m) for m in messages]
+        request_cost(messages)
+        self.assertEqual(messages, before)
