@@ -28,7 +28,7 @@ def test_plan_filters_lanes_by_name_and_kind(tmp_path, monkeypatch):
     assert "count=2" in text
 
 
-def test_plan_rejects_unknown_kind(tmp_path, monkeypatch):
+def test_plan_returns_one_for_missing_matrix_file(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "gho"))
     assert swarm.plan_shards("", tmp_path / "missing.json") == 1
 
