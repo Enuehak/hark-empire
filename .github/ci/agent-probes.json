@@ -1,19 +1,19 @@
 {
-  "_note": "31 probes: 23 live service/worker/tool endpoints + 8 model/registry endpoints. 도구 실행(autoheal)·기억 회수(prompt-hub=PROJECT-CONTEXT 도킹)·슬롯 도구(slots) 회귀를 포함한다. GitHub Models is kept as 3 canary rows; it answers with a placeholder on some networks, so the AI panel only uses it when its catalog is reachable.",
+  "_note": "31 probes: 23 live service/worker/tool endpoints + 8 model/registry endpoints. 도구 실행(autoheal)·기억 회수(prompt-hub=PROJECT-CONTEXT 도킹)·슬롯 도구(slots) 회귀를 포함한다. GitHub Models is kept as 3 canary rows; it answers with a placeholder on some networks, so the AI panel only uses it when its catalog is reachable. 2026-12-15: 화면이 Kortix v0.10.3(local-docker)로 바뀌며 사라진 DeerFlow 전용 7행(/·/workspace/chats/new·/api/console/stats·/api/console/runs·/api/models·/openapi.json·/api/capabilities/catalog)을 실측 200 OK인 Kortix 경로(/v1/health·/v1/openapi.json·/auth·/v1/llm/health·/v1/docs·/relay/api/state)로 교체했다.",
   "http": [
     {
       "name": "home",
       "path": "/",
-      "expect": "DeerFlow",
+      "expect": "Kortix",
       "kind": "html",
       "budget_ms": 3000
     },
     {
-      "name": "chat-new",
-      "path": "/workspace/chats/new",
-      "expect": "DeerFlow",
-      "kind": "html",
-      "budget_ms": 4000
+      "name": "kortix-health",
+      "path": "/v1/health",
+      "expect": "kortix-api",
+      "kind": "json",
+      "budget_ms": 3000
     },
     {
       "name": "models-index",
@@ -93,11 +93,12 @@
       "budget_ms": 3000
     },
     {
-      "name": "console-stats",
-      "path": "/api/console/stats",
-      "expect": "total_runs",
+      "name": "kortix-openapi",
+      "path": "/v1/openapi.json",
+      "expect": "Kortix API",
       "kind": "json",
-      "budget_ms": 3000
+      "max_bytes": 500000,
+      "budget_ms": 4000
     },
     {
       "name": "render-worker",
@@ -135,10 +136,10 @@
       "budget_ms": 4000
     },
     {
-      "name": "console-runs",
-      "path": "/api/console/runs",
-      "expect": "runs",
-      "kind": "json",
+      "name": "kortix-auth",
+      "path": "/auth",
+      "expect": "Kortix",
+      "kind": "html",
       "budget_ms": 3000
     },
     {
@@ -165,19 +166,19 @@
   ],
   "models": [
     {
-      "name": "deerflow:models",
-      "vendor": "deerflow",
-      "path": "/api/models"
+      "name": "kortix:llm-gateway",
+      "vendor": "kortix",
+      "path": "/v1/llm/health"
     },
     {
-      "name": "deerflow:openapi",
-      "vendor": "deerflow",
-      "path": "/openapi.json"
+      "name": "kortix:api-docs",
+      "vendor": "kortix",
+      "path": "/v1/docs"
     },
     {
-      "name": "deerflow:capabilities",
-      "vendor": "deerflow",
-      "path": "/api/capabilities/catalog"
+      "name": "kortix:relay-state",
+      "vendor": "kortix",
+      "path": "/relay/api/state"
     },
     {
       "name": "gh:openai/gpt-4.1-mini",

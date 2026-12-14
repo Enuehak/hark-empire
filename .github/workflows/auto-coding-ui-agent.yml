@@ -73,11 +73,36 @@ jobs:
             timeout 300 python -m playwright install --with-deps chromium || true
             python -c "$launch"
           fi
+      # 폰트는 스크린샷 가독성용 — apt 지연이 감사 전체를 실패시키지 않게 한다.
+      # run 49334905239(2026-12-14)에서 mobile-ui가 apt-get 4분 타임아웃으로 죽었다.
       - name: Korean fonts for readable screenshots
-        timeout-minutes: 4
+        continue-on-error: true
+        timeout-minutes: 3
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-noto-cjk || true
+          set -u
+          if fc-list 2>/dev/null | grep -qi "Noto Sans CJK\|NotoSansKR"; then
+            echo "Noto CJK already installed — skipping"
+            exit 0
+          fi
+          # 1) 직접 내려받기(약 4.6MB/weight, apt 락·미러 지연 없음) — 파일당 60초 상한
+          font_dir="$HOME/.local/share/fonts"
+          mkdir -p "$font_dir"
+          got=1
+          for w in Regular Bold; do
+            timeout 60 curl -fsSL --retry 1 -o "$font_dir/NotoSansKR-$w.otf" \
+              "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/KR/NotoSansKR-$w.otf" || got=0
+          done
+          fc-cache -f "$font_dir" >/dev/null 2>&1 || true
+          if [ "$got" = 1 ] && fc-list 2>/dev/null | grep -qi "NotoSansKR"; then
+            echo "installed by direct download: $(fc-list | grep -ci 'NotoSansKR') file(s)"
+            exit 0
+          fi
+          # 2) apt 폴백 — update 없이 먼저, 실패할 때만 update (각 60/90초 상한)
+          sudo DEBIAN_FRONTEND=noninteractive timeout 60 apt-get install -y -qq fonts-noto-cjk 2>/dev/null \
+            || { sudo DEBIAN_FRONTEND=noninteractive timeout 60 apt-get update -qq || true
+                 sudo DEBIAN_FRONTEND=noninteractive timeout 90 apt-get install -y -qq fonts-noto-cjk || true; }
+          fc-cache -f >/dev/null 2>&1 || true
+          fc-list 2>/dev/null | grep -ci "Noto Sans CJK" || echo "no Noto CJK font — screenshots use the runner default"
       - name: Live UI audit (desktop)
         env:
           UI_VIEWPORTS: desktop
@@ -120,11 +145,36 @@ jobs:
             timeout 300 python -m playwright install --with-deps chromium || true
             python -c "$launch"
           fi
+      # 폰트는 스크린샷 가독성용 — apt 지연이 감사 전체를 실패시키지 않게 한다.
+      # run 49334905239(2026-12-14)에서 mobile-ui가 apt-get 4분 타임아웃으로 죽었다.
       - name: Korean fonts for readable screenshots
-        timeout-minutes: 4
+        continue-on-error: true
+        timeout-minutes: 3
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-noto-cjk || true
+          set -u
+          if fc-list 2>/dev/null | grep -qi "Noto Sans CJK\|NotoSansKR"; then
+            echo "Noto CJK already installed — skipping"
+            exit 0
+          fi
+          # 1) 직접 내려받기(약 4.6MB/weight, apt 락·미러 지연 없음) — 파일당 60초 상한
+          font_dir="$HOME/.local/share/fonts"
+          mkdir -p "$font_dir"
+          got=1
+          for w in Regular Bold; do
+            timeout 60 curl -fsSL --retry 1 -o "$font_dir/NotoSansKR-$w.otf" \
+              "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/KR/NotoSansKR-$w.otf" || got=0
+          done
+          fc-cache -f "$font_dir" >/dev/null 2>&1 || true
+          if [ "$got" = 1 ] && fc-list 2>/dev/null | grep -qi "NotoSansKR"; then
+            echo "installed by direct download: $(fc-list | grep -ci 'NotoSansKR') file(s)"
+            exit 0
+          fi
+          # 2) apt 폴백 — update 없이 먼저, 실패할 때만 update (각 60/90초 상한)
+          sudo DEBIAN_FRONTEND=noninteractive timeout 60 apt-get install -y -qq fonts-noto-cjk 2>/dev/null \
+            || { sudo DEBIAN_FRONTEND=noninteractive timeout 60 apt-get update -qq || true
+                 sudo DEBIAN_FRONTEND=noninteractive timeout 90 apt-get install -y -qq fonts-noto-cjk || true; }
+          fc-cache -f >/dev/null 2>&1 || true
+          fc-list 2>/dev/null | grep -ci "Noto Sans CJK" || echo "no Noto CJK font — screenshots use the runner default"
       - name: Live UI audit (mobile)
         env:
           UI_VIEWPORTS: mobile
