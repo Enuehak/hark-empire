@@ -130,6 +130,33 @@ def test_mask_boundaries():
     assert long not in swarm.mask(long)
 
 
+def test_plan_rejects_malformed_matrix_without_a_traceback(tmp_path, monkeypatch):
+    out = tmp_path / "gho"; monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    matrix = tmp_path / "m.json"
+    for body in ('{"shards": 5}', '{"shards": [{"kind": "ui"}]}',
+                 '{"shards": [{"shard": "a"}]}', '{"nosuch": []}',
+                 '[{"kind": "ui"}]', '[{"shard": "a"}]', 'null'):
+        matrix.write_text(body)
+        assert swarm.plan_shards("", matrix) == 1, body
+    assert not out.exists()  # 실패한 계획은 matrix 를 하나도 내보내지 않는다
+
+
+def test_plan_rejects_non_string_shard_name(tmp_path, monkeypatch):
+    out = tmp_path / "gho"; monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    matrix = tmp_path / "m.json"
+    matrix.write_text(json.dumps({"shards": [{"shard": 7, "kind": "ui"}]}))
+    assert swarm.plan_shards("", matrix) == 1
+    assert not out.exists()
+
+
+def test_plan_accepts_a_valid_matrix_on_the_new_guard(tmp_path, monkeypatch):
+    out = tmp_path / "gho"; monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    matrix = tmp_path / "m.json"
+    matrix.write_text(json.dumps({"shards": [{"shard": "a", "kind": "ruff"}]}))
+    assert swarm.plan_shards("", matrix) == 0
+    assert "a" in out.read_text()
+
+
 def test_finding_defaults():
     f = swarm.finding("ui", "항목", "상세")
     assert f == {"area": "ui", "item": "항목", "detail": "상세", "fix": "", "severity": "warn"}

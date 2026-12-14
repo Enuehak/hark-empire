@@ -4,7 +4,6 @@ import argparse
 import json
 import logging
 import os
-import re
 import threading
 from collections.abc import Callable
 from http.client import HTTPException
@@ -13,6 +12,7 @@ from urllib.request import Request, urlopen
 from .memory import append_memory
 
 BOT_USERNAME = "Geminiforjake_bot"
+TELEGRAM_MESSAGE_LIMIT = 4096  # Telegram counts UTF-16 code units, not code points.
 _log = logging.getLogger(__name__)
 
 
@@ -21,12 +21,12 @@ class TelegramError(RuntimeError):
 
 
 def _telegram(token: str, method: str, **fields) -> dict:
+    request = Request(
+        f"https://api.telegram.org/bot{token}/{method}",
+        data=json.dumps(fields).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
     try:
-        request = Request(
-            f"https://api.telegram.org/bot{token}/{method}",
-            data=json.dumps(fields).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-        )
         with urlopen(request, timeout=10) as response:
             data = json.load(response)
     except (OSError, ValueError, HTTPException) as exc:
@@ -46,26 +46,26 @@ def telegram_sender() -> Callable[[str], None]:
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         raise ValueError("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
-    if re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) is None:
-        raise ValueError("Set a valid TELEGRAM_BOT_TOKEN")
     verified = False
-    verification_lock = threading.Lock()
 
     def send(message: str) -> None:
         nonlocal verified
         if not verified:
-            with verification_lock:
-                if not verified:
-                    bot = _telegram(token, "getMe")
-                    if (
-                        bot.get("is_bot") is not True
-                        or str(bot.get("username")).lower() != BOT_USERNAME.lower()
-                    ):
-                        raise TelegramError(f"Expected @{BOT_USERNAME}")
-                    verified = True
+            bot = _telegram(token, "getMe")
+            if (
+                bot.get("is_bot") is not True
+                or str(bot.get("username")).lower() != BOT_USERNAME.lower()
+            ):
+                raise TelegramError(f"Expected @{BOT_USERNAME}")
+            verified = True
         _telegram(token, "sendMessage", chat_id=chat_id, text=message)
 
     return send
+
+
+def _message_units(text: str) -> int:
+    """Telegram's 4096 limit counts UTF-16 code units, so an emoji takes two."""
+    return len(text.encode("utf-16-le")) // 2
 
 
 def run_schedule(
@@ -82,7 +82,11 @@ def run_schedule(
     while not stop.wait(interval_seconds):
         try:
             text = message()
-            if not isinstance(text, str) or not text.strip() or len(text) > 4096:
+            if (
+                not isinstance(text, str)
+                or not text.strip()
+                or _message_units(text) > TELEGRAM_MESSAGE_LIMIT
+            ):
                 raise ValueError("Invalid Telegram message")
             send(text)
         except Exception as exc:  # noqa: BLE001 - isolate user callbacks between ticks

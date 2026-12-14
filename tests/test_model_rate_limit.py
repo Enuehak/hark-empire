@@ -137,9 +137,64 @@ class RateLimitTests(unittest.TestCase):
         self.assertEqual(self.now, 60)
         self.assertEqual(self.budget.used, 300)
 
+    def test_cost_that_would_credit_the_budget_is_rejected(self):
+        for bad in (-1, -600, float("nan"), float("inf"), True, "600"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self.budget.charge(bad)
+                with self.assertRaises(ValueError):
+                    self.budget.wait_for_capacity(bad)
+        self.assertEqual(self.budget.used, 0)
+        self.assertEqual(list(self.budget.charges), [])
+
+    def test_zero_cost_is_a_harmless_no_op(self):
+        self.budget.charge(0)
+        self.budget.wait_for_capacity(1000)
+        self.assertEqual(self.budget.used, 0)
+        self.assertEqual(self.delays, [])
+
+    def test_boolean_retry_after_is_not_a_delay(self):
+        for bad in (True, False):
+            with self.subTest(bad=bad):
+                self.assertIsNone(retry_after_seconds(bad))
+
     def test_failed_send_is_still_charged(self):
         send = Mock(side_effect=RuntimeError("boom"))
         with self.assertRaises(RuntimeError):
             self.post(send)
         self.assertEqual(self.budget.used, 600)
         send.assert_called_once()
+
+
+# ── Jake-Worker-Fleet 자동 추가: t12-retry600 (2026-12-14T22:32:00Z)
+def test_retry_after_600_returns_without_retry():
+    now = [0]
+    delays = []
+    def fake_sleep(delay):
+        delays.append(delay)
+        now[0] += delay
+    budget = TokenBudget(1000, clock=lambda: now[0], sleep=fake_sleep)
+    limited = SimpleNamespace(status_code=429, headers={"Retry-After": "600"}, close=Mock())
+    send = Mock(return_value=limited)
+    result = post_with_budget(send, budget, 100, sleep=fake_sleep, jitter=lambda *_: 0)
+    assert result is limited
+    send.assert_called_once()
+    assert delays == []
+    limited.close.assert_not_called()
+
+
+def test_retry_after_600_seconds_parsed_and_not_retried():
+    assert retry_after_seconds("600") == 600.0
+    now = [0]
+    delays = []
+    def fake_sleep(delay):
+        delays.append(delay)
+        now[0] += delay
+    budget = TokenBudget(1000, clock=lambda: now[0], sleep=fake_sleep)
+    limited = SimpleNamespace(status_code=429, headers={"Retry-After": "600"}, close=Mock())
+    ok = SimpleNamespace(status_code=200, headers={}, close=Mock())
+    send = Mock(side_effect=[limited, ok])
+    result = post_with_budget(send, budget, 100, sleep=fake_sleep, jitter=lambda *_: 0)
+    assert result is limited
+    assert send.call_count == 1
+    assert delays == []

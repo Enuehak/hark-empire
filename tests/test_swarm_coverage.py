@@ -940,6 +940,26 @@ def test_main_routes_plan_arguments_and_normalizes_publish_false(monkeypatch, tm
     assert aggregate_call == {"artifacts": Path("custom"), "publish": False}
 
 
+# ── Jake-Worker-Fleet 자동 추가: t9-mask-short (2026-12-14T22:36:28Z)
+def test_mask_short_values_collapse_to_ellipsis():
+    # 8자 이하(빈 문자열·공백만 포함)는 전부 "…" 하나로 가려진다
+    for value in ["", " ", "   ", "a", "abcd", "abcdefgh"]:
+        assert swarm.mask(value) == "…"
+
+
+def test_mask_whitespace_is_stripped_before_length_check():
+    # strip 후 길이가 8 이하이면 원문 길이와 무관하게 "…"
+    assert swarm.mask("  abcdefgh  ") == "…"
+    assert swarm.mask("\tabcdefg\n") == "…"
+    # strip 후 9자면 마스킹 + 길이 표기로 전환된다
+    assert swarm.mask("  abcdefghi  ") == "abcd…(9자)"
+
+
+def test_mask_long_values_keep_prefix_and_length_hint():
+    assert swarm.mask("abcdefghij") == "abcd…(10자)"
+    assert swarm.mask("0123456789abcdef") == "0123…(16자)"
+
+
 # ── Jake-Worker-Fleet 자동 추가: t9-mask-short (2026-12-14T22:34:46Z)
 def test_mask_short_value():
     assert swarm.mask("1234567") == "…"
