@@ -958,3 +958,12 @@ def test_mask_whitespace_is_stripped_before_length_check():
 def test_mask_long_values_keep_prefix_and_length_hint():
     assert swarm.mask("abcdefghij") == "abcd…(10자)"
     assert swarm.mask("0123456789abcdef") == "0123…(16자)"
+
+
+# ── Jake-Worker-Fleet 자동 추가: t9-mask-short (2026-12-14T22:34:46Z)
+def test_mask_short_value():
+    assert swarm.mask("1234567") == "…"
+
+
+def test_mask_exact_eight_chars():
+    assert swarm.mask("12345678") == "…"
