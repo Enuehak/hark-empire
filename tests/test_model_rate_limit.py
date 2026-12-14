@@ -143,3 +143,37 @@ class RateLimitTests(unittest.TestCase):
             self.post(send)
         self.assertEqual(self.budget.used, 600)
         send.assert_called_once()
+
+
+# ── Jake-Worker-Fleet 자동 추가: t12-retry600 (2026-12-14T22:32:00Z)
+def test_retry_after_600_returns_without_retry():
+    now = [0]
+    delays = []
+    def fake_sleep(delay):
+        delays.append(delay)
+        now[0] += delay
+    budget = TokenBudget(1000, clock=lambda: now[0], sleep=fake_sleep)
+    limited = SimpleNamespace(status_code=429, headers={"Retry-After": "600"}, close=Mock())
+    send = Mock(return_value=limited)
+    result = post_with_budget(send, budget, 100, sleep=fake_sleep, jitter=lambda *_: 0)
+    assert result is limited
+    send.assert_called_once()
+    assert delays == []
+    limited.close.assert_not_called()
+
+
+def test_retry_after_600_seconds_parsed_and_not_retried():
+    assert retry_after_seconds("600") == 600.0
+    now = [0]
+    delays = []
+    def fake_sleep(delay):
+        delays.append(delay)
+        now[0] += delay
+    budget = TokenBudget(1000, clock=lambda: now[0], sleep=fake_sleep)
+    limited = SimpleNamespace(status_code=429, headers={"Retry-After": "600"}, close=Mock())
+    ok = SimpleNamespace(status_code=200, headers={}, close=Mock())
+    send = Mock(side_effect=[limited, ok])
+    result = post_with_budget(send, budget, 100, sleep=fake_sleep, jitter=lambda *_: 0)
+    assert result is limited
+    assert send.call_count == 1
+    assert delays == []
