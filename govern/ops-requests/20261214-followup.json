@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "source": "t3-followup-audit",
+  "generated": "2026-12-14T14:37:23Z",
+  "median": 55,
+  "panel": 1,
+  "actions": [
+    {
+      "kind": "fleet_deep_check",
+      "title": "[T3 후속] 55/100 감사 5개 감점 재검증",
+      "prompt": "기존 PR #32의 감사 감점 5건을 재검증합니다. 원 감사 수치와 해결 완료를 혼동하지 말고 각 실행의 상태코드, 기능 마커, 원인별 결과와 실제 측정값을 남기세요.\n\n1) 모바일 UI 감사의 동일 UA/뷰포트로 / 와 /workspace/chats/new를 호출해 둘 다 HTTP 200 및 화면 렌더링인지 확인합니다.\n2) 같은 감사 입력으로 홈과 새 대화가 정상 응답하고 answered_ok=true, expected_marker_found=true, 기대 마커 DeerFlow를 포함하는지 각각 기록합니다.\n3) 동일 31개 프로브 manifest를 재실행해 각 대상의 결과를 기록하고 31/31 정상인지 검증합니다. PR #32 서술의 다운 대상 7개(home, chat-new, console·deerflow 관련 5개)를 각각 식별해 응답·오류를 남깁니다.\n4) 데스크톱과 모바일에서 Refresh page 텍스트의 실제 대비를 측정해 각각 4.6:1 이상인지 기록합니다.\n5) 기존 게이트를 실행하고 실행 로그, 테스트 결과, 아티팩트 위치를 보고합니다. 증거 없는 항목은 미확인으로 남기며 완료로 추정하지 않습니다.\n\n근거: PR #32 audit 55/100, 기존 요청 govern/ops-requests/20261213-1115.json. 후속 정리 docs/audit/20261214-followup.md. 원 감사 당시 모바일 두 경로 502, 두 화면 HTTP 200에서도 기능 응답/마커 누락, 프로브 31 중 21 정상, 대비 4.38:1(기준 4.6:1)이 보고되었습니다.",
+      "median": 55,
+      "votes": 1
+    }
+  ]
+}
