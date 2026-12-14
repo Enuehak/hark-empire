@@ -3,6 +3,54 @@
 import json, os, re, socket, ssl, subprocess, time, pathlib, statistics, datetime, urllib.parse
 from common import OUT, TASK, TARGETS, finish
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True)
+TLS_WARN_DAYS = 14  # 인증서 만료 D-14 이내면 경고
+
+
+def tls_days_left(not_after, now=None):
+    """만료까지 남은 일수(내림). not_after 와 now 는 둘 다 UTC naive datetime."""
+    now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    return (not_after - now).days
+
+
+def tls_status(days_left, warn_days=TLS_WARN_DAYS):
+    """ok / warn(D-14 이내) / expired(0일 미만) / unknown(값 없음·숫자 아님)."""
+    if isinstance(days_left, bool) or not isinstance(days_left, (int, float)):
+        return "unknown"
+    if days_left < 0:
+        return "expired"
+    return "warn" if days_left <= warn_days else "ok"
+
+
+def tls_line(res):
+    """마크다운 한 줄. 정상이면 기존 문구('N days left')를 그대로 쓴다."""
+    if "tls_days_left" not in res:
+        return f"- TLS: error: {res.get('tls_error', 'unknown')}"
+    days, status = res["tls_days_left"], res.get("tls_status") or tls_status(res["tls_days_left"])
+    if status == "expired":
+        return f"- TLS: 🚨 만료됨 ({days} days left)"
+    if status == "warn":
+        return f"- TLS: ⚠️ 만료 임박 D-{days} (기준 {TLS_WARN_DAYS}일 이내)"
+    return f"- TLS: {days} days left"
+
+
+def parse_pip_audit(out):
+    """pip-audit JSON 출력 → {vulns, packages, parsed}. 깨진 출력은 parsed=False 로 드러낸다(조용히 0건으로 세지 않음)."""
+    try:
+        deps = json.loads(out[out.find("{"):]).get("dependencies", [])
+        return {"vulns": sum(len(d.get("vulns", [])) for d in deps), "packages": len(deps), "parsed": True}
+    except Exception:
+        return {"vulns": 0, "packages": 0, "parsed": False}
+
+
+def parse_npm_audit(out):
+    """npm audit --json 출력 → {counts: {심각도: 건수}, parsed}. metadata 가 없거나 JSON 이 깨지면 parsed=False."""
+    try:
+        meta = json.loads(out).get("metadata", {}).get("vulnerabilities")
+        if not isinstance(meta, dict):
+            return {"counts": {}, "parsed": False}
+        return {"counts": {k: v for k, v in meta.items() if isinstance(v, int) and not isinstance(v, bool)}, "parsed": True}
+    except Exception:
+        return {"counts": {}, "parsed": False}
 def sh(cmd, cwd=None, log=None, timeout=900):
     t0 = time.time()
     try: p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout); rc, out = p.returncode, p.stdout + p.stderr
@@ -27,7 +75,7 @@ def http_check(url, n=5):
             ctx = ssl.create_default_context()
             with socket.create_connection((u.hostname, u.port or 443), timeout=10) as s, ctx.wrap_socket(s, server_hostname=u.hostname) as ss:
                 exp = datetime.datetime.strptime(ss.getpeercert()["notAfter"], "%b %d %H:%M:%S %Y %Z")
-                res["tls_expires"] = exp.isoformat(); res["tls_days_left"] = (exp - datetime.datetime.utcnow()).days
+                res["tls_expires"] = exp.isoformat(); res["tls_days_left"] = tls_days_left(exp); res["tls_status"] = tls_status(res["tls_days_left"])
         except Exception as e: res["tls_error"] = str(e)[:200]
     return res
 def repo_scan(t):
@@ -45,38 +93,43 @@ def repo_scan(t):
     r["gitleaks_rc"] = rc
     reqs = [str(x) for x in P.rglob("requirements*.txt") if "node_modules" not in str(x)][:5]
     if reqs or (P / "pyproject.toml").exists():
-        vulns = 0
+        vulns = 0; unparsed = 0
         for q in reqs or [str(P)]:
             arg = f"-r {q}" if q.endswith(".txt") else q
             rc, _, out = sh(f"pip-audit {arg} -f json --progress-spinner off", log=f"{name}_pip_audit_{len(str(vulns))}.log", timeout=600)
-            try: vulns += sum(len(dep.get("vulns", [])) for dep in json.loads(out[out.find("{"):]).get("dependencies", []))
-            except Exception: pass
+            pa = parse_pip_audit(out); vulns += pa["vulns"]; unparsed += 0 if pa["parsed"] else 1
         r["pip_audit_vulns"] = vulns
+        if unparsed: r["pip_audit_unparsed"] = unparsed
     locks = [x for x in P.rglob("package-lock.json") if "node_modules" not in str(x)][:3]
     if locks:
         tot = {}
         for l in locks:
             rc, _, out = sh("npm audit --json --package-lock-only", cwd=str(l.parent), log=f"{name}_npm_audit.log", timeout=300)
-            try:
-                for k, v in json.loads(out).get("metadata", {}).get("vulnerabilities", {}).items(): tot[k] = tot.get(k, 0) + v
-            except Exception: pass
+            na = parse_npm_audit(out)
+            for k, v in na["counts"].items(): tot[k] = tot.get(k, 0) + v
+            if not na["parsed"]: tot["unparsed"] = tot.get("unparsed", 0) + 1
         r["npm_audit"] = tot
     dfs = [x for x in P.rglob("Dockerfile") if "node_modules" not in str(x)][:2]
     for i, df in enumerate(dfs):
         rc, s, _ = sh(f"docker build -q -f {df} -t empire-test-{i} {df.parent}", log=f"{name}_docker_{i}.log", timeout=1500)
         r.setdefault("docker_build", []).append({"dockerfile": str(df.relative_to(P)), "ok": rc == 0, "secs": s})
     return r
-md, data = [], []
-for t in TARGETS or ["self"]:
-    is_repo = t == "self" or bool(re.match(r"https?://(www\.)?github\.com/[^/]+/[^/#]+/?(#.*)?$", t)) or t.endswith(".git")
-    if is_repo:
-        r = repo_scan(t); data.append(r); md += [f"## Repo scan: {t}"] + [f"- {k}: {v}" for k, v in r.items() if k != "target"] + [""]
-    else:
-        r = http_check(t); data.append(r)
-        md += [f"## HTTP: {t}", f"- up {r['up']}/{r['n']} codes {' '.join(r['codes'])}",
-               f"- total median {r.get('total_ms_median')} ms, max {r.get('total_ms_max')} ms, TTFB median {r.get('ttfb_ms_median')} ms",
-               f"- TLS: {r.get('tls_days_left', r.get('tls_error'))} days left" if t.startswith("https") else "- TLS: n/a", ""]
-md.append("Logs/reports (secrets redacted): artifact `logs/`.")
-finish("ops", "보안·인프라부 Security/Infra", md, data)
-bad = any(isinstance(x, dict) and x.get("up") == 0 for x in data)
-raise SystemExit(1 if bad else 0)
+def main():
+    md, data = [], []
+    for t in TARGETS or ["self"]:
+        is_repo = t == "self" or bool(re.match(r"https?://(www\.)?github\.com/[^/]+/[^/#]+/?(#.*)?$", t)) or t.endswith(".git")
+        if is_repo:
+            r = repo_scan(t); data.append(r); md += [f"## Repo scan: {t}"] + [f"- {k}: {v}" for k, v in r.items() if k != "target"] + [""]
+        else:
+            r = http_check(t); data.append(r)
+            md += [f"## HTTP: {t}", f"- up {r['up']}/{r['n']} codes {' '.join(r['codes'])}",
+                   f"- total median {r.get('total_ms_median')} ms, max {r.get('total_ms_max')} ms, TTFB median {r.get('ttfb_ms_median')} ms",
+                   tls_line(r) if t.startswith("https") else "- TLS: n/a", ""]
+    md.append("Logs/reports (secrets redacted): artifact `logs/`.")
+    finish("ops", "보안·인프라부 Security/Infra", md, data)
+    bad = any(isinstance(x, dict) and x.get("up") == 0 for x in data)
+    raise SystemExit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
