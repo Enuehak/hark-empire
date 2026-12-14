@@ -12,6 +12,18 @@ MAX_RETRY_DELAY = 60
 MAX_COMPLETION_TOKENS = 512
 
 
+def _checked_tokens(tokens):
+    """Reject costs that would corrupt the budget: bools, NaN/inf, negatives, non-numbers."""
+    if (
+        isinstance(tokens, bool)
+        or not isinstance(tokens, (int, float))
+        or not isfinite(tokens)
+        or tokens < 0
+    ):
+        raise ValueError(f"tokens must be a finite, non-negative number (got {tokens!r})")
+    return tokens
+
+
 class TokenBudget:
     def __init__(self, tokens_per_minute, *, clock=time.monotonic, sleep=time.sleep):
         if tokens_per_minute < 1:
@@ -23,6 +35,7 @@ class TokenBudget:
         self.used = 0
 
     def wait_for_capacity(self, tokens):
+        tokens = _checked_tokens(tokens)
         if tokens > self.limit:
             raise ValueError(f"Estimated request cost ({tokens}) exceeds MODEL_TPM ({self.limit})")
         while True:
@@ -36,6 +49,8 @@ class TokenBudget:
 
     def charge(self, tokens):
         # Charge every attempt from completion, even on errors. This budget has one caller.
+        # A negative charge would credit the window and let later requests skip the wait.
+        tokens = _checked_tokens(tokens)
         self.charges.append((self.clock() + WINDOW_SECONDS, tokens))
         self.used += tokens
 
@@ -46,7 +61,7 @@ def request_cost(messages):
 
 
 def retry_after_seconds(value, *, now=time.time):
-    if not value:
+    if not value or isinstance(value, bool):
         return None
     try:
         delay = float(value)

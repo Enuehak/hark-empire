@@ -137,6 +137,27 @@ class RateLimitTests(unittest.TestCase):
         self.assertEqual(self.now, 60)
         self.assertEqual(self.budget.used, 300)
 
+    def test_cost_that_would_credit_the_budget_is_rejected(self):
+        for bad in (-1, -600, float("nan"), float("inf"), True, "600"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self.budget.charge(bad)
+                with self.assertRaises(ValueError):
+                    self.budget.wait_for_capacity(bad)
+        self.assertEqual(self.budget.used, 0)
+        self.assertEqual(list(self.budget.charges), [])
+
+    def test_zero_cost_is_a_harmless_no_op(self):
+        self.budget.charge(0)
+        self.budget.wait_for_capacity(1000)
+        self.assertEqual(self.budget.used, 0)
+        self.assertEqual(self.delays, [])
+
+    def test_boolean_retry_after_is_not_a_delay(self):
+        for bad in (True, False):
+            with self.subTest(bad=bad):
+                self.assertIsNone(retry_after_seconds(bad))
+
     def test_failed_send_is_still_charged(self):
         send = Mock(side_effect=RuntimeError("boom"))
         with self.assertRaises(RuntimeError):
