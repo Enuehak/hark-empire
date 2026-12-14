@@ -938,3 +938,12 @@ def test_main_routes_plan_arguments_and_normalizes_publish_false(monkeypatch, tm
 
     assert swarm.main() == 0
     assert aggregate_call == {"artifacts": Path("custom"), "publish": False}
+
+
+# ── Jake-Worker-Fleet 자동 추가: t9-mask-short (2026-12-14T22:34:46Z)
+def test_mask_short_value():
+    assert swarm.mask("1234567") == "…"
+
+
+def test_mask_exact_eight_chars():
+    assert swarm.mask("12345678") == "…"
