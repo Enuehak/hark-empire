@@ -22,13 +22,38 @@ Every department workflow is `workflow_dispatch` only: no keep-alive, no polling
 | [dept-ops.yml](.github/workflows/dept-ops.yml) | 보안·인프라부 | 수동 | URL/저장소/`self`; 비공개 저장소만 `EMPIRE_PAT`; worker 결과 아티팩트 |
 | [auto-coding-ui-agent.yml](.github/workflows/auto-coding-ui-agent.yml) | 자동 코딩 + UI | 2시간 예약 + 수동/서버 실행 | 감사 `out/audit-report.json`, 검증된 패치/감사 요청 PR |
 | [cockroach-swarm.yml](.github/workflows/cockroach-swarm.yml) | 병렬 스웜 | 4시간 예약 + 수동 실행 | 병렬 스웜; 집계 산출물 `docs/swarm-intel/` 및 `govern/ops-requests/` |
-| [windows-worker.yml](.github/workflows/windows-worker.yml) | Windows 워커 | workflow 파일의 `on` 설정 기준 | 상세 입력·결과는 run Summary/Artifacts 확인 |
+| [windows-worker.yml](.github/workflows/windows-worker.yml) | Windows 워커 | 수동 | 필수 `command`, `shell`(powershell/cmd), 선택 `task_id`·`timeout_minutes`; `windows-result-<task_id>` 아티팩트(`stdout.txt`, `stderr.txt`, `env.txt`, `result.json`, 실행 스크립트) |
 
 Optional secrets: `LLM_API_KEY` (models), `EMPIRE_PAT` (private repo clone in UI/ops). Private repo on GitHub Free: 2,000 Actions minutes/month (each job rounds up to whole minutes).
 
 ## 자율통치 루프 (auto-govern ↔ governor_sync)
 
 `auto-coding-ui-agent.yml`은 주기/수동 실행으로 jake-agent를 측정하고 `out/audit-report.json`을 남깁니다. 검증 통과 패치는 `auto-govern` 라벨 PR로, 감사 감점은 `govern/ops-requests/*.json` PR로 올라갑니다. 서버의 `governor_sync.py`는 허용 경로를 검사하고 `matilda_gate` 100/100일 때만 반영하며 미달이면 롤백합니다. ops-request 종류는 `ui_polish`, `fleet_deep_check`, `stability_perf_audit`, `gate_report`입니다.
+
+## 릴레이·외부 AI 기여 규약
+
+외부 AI가 고친 내용을 이 저장소에 넣는 길은 두 가지이고, 어느 쪽이든 **검증을 통과한 것만** PR이 됩니다.
+
+**1) 업로드(푸시 권한이 없어도 됨)** — `POST https://jakebot.v6.army/relay/api/upload-patch` 로 패치 JSON(`files` 또는 `patch_diff`)을 올립니다. 서버 `auto_pr.py`가 **새 클론에서 기준선 vs 적용 후 전체 pytest**를 비교해 실패·회귀가 없을 때만 `relay/<task>-<slug>-<id>` 브랜치로 PR을 만듭니다.
+
+- 업로드로 받아 주는 경로: `scripts/`, `tests/`, `docs/`, `README.md`, 그리고 `govern/`(문서 확장자 `.json .md .txt .yaml .yml` 만). 그 밖의 경로가 섞이면 `scope` 단계에서 거부됩니다.
+- 열린 자동(`auto/improve-*`)·릴레이(`relay/*`) PR이 상한(`AUTO_PR_MAX_OPEN`, 기본 4·이 서버 8)에 닿으면 검증이 끝난 패치도 `pending`으로 기다립니다.
+- **충돌(`mergeable=false`) PR은 상한 계산에서 빠집니다.** 그리고 자동·릴레이 브랜치가 24시간 넘게 충돌이면 사유 코멘트와 함께 자동으로 닫힙니다(올린 패치 파일은 대기열에 남으므로 최신 main 기준으로 다시 올리면 새로 검증합니다). 사람이 올린 `feat/*` 같은 브랜치는 나이와 무관하게 건드리지 않습니다.
+
+**2) 직접 PR** — 푸시 권한이 있으면 바로 PR을 올리면 됩니다. 자동 반영 조건은 아래와 같습니다.
+
+- 서버 `governor_sync.py`는 **`auto-govern` 라벨이 붙은 열린 PR**(드래프트 제외)만 읽습니다.
+- 반영 경로: `scripts/`, `tests/`, `docs/`, `.github/ci/`, `govern/`, `README.md`. `.github/workflows/`는 자동 반영 대상이 아니고, PR 파일 수 상한은 40개입니다.
+- `matilda_gate` **100/100**일 때만 확정하고, 한 항목이라도 깎이면 즉시 `git reset --hard`로 롤백합니다.
+- 감사 프로브는 31개(23개 라이브 서비스·워커·도구 + 8개 모델·레지스트리)이고, 기준선은 `jakebot.v6.army`(Kortix v0.10.3)입니다.
+
+**제출 전 점검**
+
+1. 바뀐 파일이 위 허용 경로 안인지 확인
+2. `python -m py_compile <바뀐 스크립트>` 통과
+3. `PYTHONPATH=scripts pytest tests -q --ignore=tests/test_e2e.py` 로컬 통과 (기준선보다 통과 수가 줄면 거부됩니다)
+4. PR 설명에 근거(통과 수, 실측 URL·수치)를 적고 `auto-govern` 라벨을 붙입니다
+
 
 ## Model rate limits
 
