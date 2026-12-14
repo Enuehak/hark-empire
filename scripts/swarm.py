@@ -901,6 +901,13 @@ def plan_shards(lanes: str, matrix_path: Path) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"matrix 파일을 읽을 수 없습니다: {matrix_path} ({exc})")
         return 1
+    # 키가 빠진 항목 하나가 매트릭스 잡 전체를 KeyError 로 죽이면 샤드 20개가 통째로 멈춘다.
+    if not isinstance(shards, list) or not all(
+        isinstance(s, dict) and isinstance(s.get("shard"), str) and isinstance(s.get("kind"), str)
+        for s in shards
+    ):
+        print(f"matrix 형식이 잘못되었습니다: {matrix_path} (각 항목에 shard·kind 문자열이 필요합니다)")
+        return 1
     lanes_list = [x.strip() for x in re.split(r"[,\s]+", lanes or "") if x.strip()]
     if lanes_list:
         picked = [s for s in shards
