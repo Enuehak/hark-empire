@@ -25,6 +25,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import patch_guard  # 같은 디렉터리(scripts/). 경로 규칙은 aggregate 와 공유한다.
+
 ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[1]).resolve()
 OUT = Path(os.environ.get("OUT_DIR", "out"))
 OUT.mkdir(parents=True, exist_ok=True)
@@ -266,10 +268,13 @@ def gate_patch(candidate):
         if not isinstance(item, dict):
             problems.append("file entry is not an object")
             continue
-        path = str(item.get("path") or "").strip().lstrip("./")
+        path = patch_guard.normalize_repo_path(item.get("path"))
         content = item.get("content")
-        if not path or not isinstance(content, str) or not content.strip():
-            problems.append(f"{path or '(no path)'}: empty content")
+        if path is None:
+            problems.append(f"{str(item.get('path'))[:60]!r}: unusable path")
+            continue
+        if not isinstance(content, str) or not content.strip():
+            problems.append(f"{path}: empty content")
             continue
         if path.startswith(".github/workflows/") or path.startswith(".git/"):
             problems.append(f"{path}: workflow/control files are off limits for the agent")
