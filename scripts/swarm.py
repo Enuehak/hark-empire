@@ -73,18 +73,47 @@ def finding(area: str, item: str, detail: str, fix: str = "", severity: str = "w
     return {"severity": severity, "area": area, "item": item, "detail": detail[:600], "fix": fix[:400]}
 
 
+# ────────────────────────── 아티팩트 접근 (깨진 샤드 방어) ──────────────────────────
+# 샤드 JSON 은 여러 러너가 따로 쓰고 aggregated 잡이 내려받는다. 한 장이라도 형식이
+# 어긋나면 집계 전체가 죽으면 안 된다 — 집계는 마지막 보고자이기 때문에, 한 장 때문에
+# 나머지 19장의 실측을 잃는 것이 가장 나쁜 결말이다. 그래서 읽는 쪽을 전부 방어적으로 둔다.
+def dicts(items) -> list:
+    """dict 원소만 남긴다 (문자열·None·리스트 원소는 버린다)."""
+    return [item for item in (items if isinstance(items, list) else []) if isinstance(item, dict)]
+
+
+def record_name(rec) -> str:
+    """샤드 이름. 없거나 형식이 틀리면 '?' — 절대 예외를 내지 않는다."""
+    name = rec.get("shard") if isinstance(rec, dict) else None
+    return name.strip() if isinstance(name, str) and name.strip() else "?"
+
+
+def record_findings(rec) -> list:
+    return dicts(rec.get("findings")) if isinstance(rec, dict) else []
+
+
+def record_metrics(rec) -> dict:
+    metrics = rec.get("metrics") if isinstance(rec, dict) else None
+    return metrics if isinstance(metrics, dict) else {}
+
+
+def severity_of(finding, default: str = "warn") -> str:
+    severity = finding.get("severity") if isinstance(finding, dict) else None
+    return severity if isinstance(severity, str) and severity else default
+
+
 def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None = None,
          note: str = "") -> dict:
     """샤드 결론 한 장. ok=False 는 '측정 자체를 못 했다'는 뜻이고,
     측정은 했는데 나쁜 값이 나온 것은 metrics/findings 로 남긴다."""
-    findings = findings or []
+    findings = dicts(findings)
     rec = {"shard": shard, "kind": kind, "base": BASE, "ok": bool(ok),
            "metrics": metrics, "findings": findings, "note": note, "finished": now()}
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / f"shard-{shard}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1))
 
-    errors = [f for f in findings if f["severity"] == "error"]
-    warns = [f for f in findings if f["severity"] == "warn"]
+    errors = [f for f in findings if severity_of(f) == "error"]
+    warns = [f for f in findings if severity_of(f) == "warn"]
     head = ("✅" if ok and not errors else "⛔" if not ok else "⚠️")
     lines = [f"### {head} `{shard}` ({kind})", ""]
     if note:
@@ -94,8 +123,8 @@ def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None =
     if findings:
         lines += ["", f"**발견 {len(findings)}건** (오류 {len(errors)} / 경고 {len(warns)})"]
         for f in findings[:12]:
-            lines.append(f"- [{f['severity']}] {f['item']} — {f['detail']}"
-                         + (f" → {f['fix']}" if f["fix"] else ""))
+            lines.append(f"- [{severity_of(f)}] {f.get('item', '')} — {f.get('detail', '')}"
+                         + (f" → {f.get('fix')}" if f.get("fix") else ""))
     md = "\n".join(lines) + "\n"
     (OUT / f"shard-{shard}.md").write_text(md)
     step = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -949,18 +978,36 @@ def summarize_failures(shards: list) -> dict:
     return out
 
 
-def load_shards(artifacts: Path) -> list:
+def load_shards(artifacts: Path, skipped: list | None = None) -> list:
+    """아티팩트와 OUT 에서 샤드 한 장씩 읽는다.
+
+    JSON 이 깨졌거나 최상위가 객체가 아니면 그 파일만 건너뛰고 계속 읽는다.
+    `skipped` 를 주면 건너뜀 사유를 그 리스트에 쌓아 집계 리포트에 남긴다.
+    """
     out = []
-    paths = list(artifacts.rglob("shard-*.json")) if artifacts.exists() else []
-    paths += list(OUT.glob("shard-*.json"))
+    skipped = skipped if isinstance(skipped, list) else []
+    try:
+        paths = list(artifacts.rglob("shard-*.json")) if artifacts.exists() else []
+    except OSError:  # 내려받은 아티팩트가 손상된 경우
+        paths = []
+    try:
+        paths += list(OUT.glob("shard-*.json"))
+    except OSError:
+        pass
     seen = set()
     for p in sorted(paths):
         try:
             rec = json.loads(p.read_text())
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - 깨진 파일 하나가 집계를 막지 않는다
+            skipped.append({"file": p.name, "reason": f"unreadable ({type(exc).__name__})"})
             continue
-        key = rec.get("shard") or p.stem
+        if not isinstance(rec, dict):
+            skipped.append({"file": p.name, "reason": f"not a JSON object ({type(rec).__name__})"})
+            continue
+        key = record_name(rec)
+        key = p.stem if key == "?" else key
         if key in seen:
+            skipped.append({"file": p.name, "reason": f"duplicate shard '{key}'"})
             continue
         seen.add(key)
         out.append(rec)
@@ -970,42 +1017,46 @@ def load_shards(artifacts: Path) -> list:
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
-        for f in rec.get("findings") or []:
-            if f.get("severity") != "error":
+        for f in record_findings(rec):
+            if severity_of(f) != "error":
                 continue
-            if f.get("area") == "quality" and "비밀" in f.get("item", ""):
+            if f.get("area") == "quality" and "비밀" in str(f.get("item", "")):
                 continue  # 비밀값은 자동 큐에 넣지 않는다 (사람이 회전해야 함)
             by_kind.setdefault(ACTION_KIND.get(f.get("area", ""), "gate_report"), []).append(f)
     actions = []
     for kind, items in by_kind.items():
-        title_bits = ", ".join(sorted({i["item"].split(" ")[0] for i in items})[:4])
+        title_bits = ", ".join(sorted({str(i.get("item", "")).split(" ")[0] for i in items})[:4])
         prompt = ("병렬 스웜(20샤드)이 실측으로 잡은 결함입니다. 기존 동작·디자인 토대는 유지하고 "
                   "고친 뒤 마틸다 100점 게이트를 통과시켜 주세요. 변경은 /ext-mcp patch 규칙을 따릅니다.\n\n"
-                  + "\n".join(f"- {i['item']}: {i['detail']}" + (f" → {i['fix']}" if i.get("fix") else "")
+                  + "\n".join(f"- {i.get('item', '')}: {i.get('detail', '')}"
+                              + (f" → {i.get('fix')}" if i.get("fix") else "")
                               for i in items[:8]))
         actions.append({"kind": kind, "title": f"[스웜] {title_bits} — 결함 {len(items)}건 정리",
                         "prompt": prompt, "severity": "error", "source": "cockroach-swarm",
                         "items": items[:8]})
     return {"version": 1, "source": "cockroach-swarm",
             "generated": now(), "shards": len(shards),
-            "findings": sum(len(s.get("findings") or []) for s in shards),
+            "findings": sum(len(record_findings(s)) for s in shards),
             "actions": actions}
 
 
 def aggregate(artifacts: Path, publish: bool) -> int:
-    shards = load_shards(artifacts)
+    skipped: list = []
+    shards = load_shards(artifacts, skipped)
     if not shards:
         print("샤드 결과가 없습니다 — 집계할 것이 없습니다.")
         return 1
-    errors = [(s["shard"], f) for s in shards for f in (s.get("findings") or [])
-              if f.get("severity") == "error"]
-    warns = [(s["shard"], f) for s in shards for f in (s.get("findings") or [])
-             if f.get("severity") == "warn"]
-    bad_shards = [s["shard"] for s in shards if not s.get("ok")]
+    errors = [(record_name(s), f) for s in shards for f in record_findings(s)
+              if severity_of(f) == "error"]
+    warns = [(record_name(s), f) for s in shards for f in record_findings(s)
+             if severity_of(f) == "warn"]
+    bad_recs = [s for s in shards if not s.get("ok")]
+    bad_shards = [record_name(s) for s in bad_recs]
     ok_count = len(shards) - len(bad_shards)
     per_kind: dict[str, list] = {}
     for s in shards:
-        per_kind.setdefault(s.get("kind", "?"), []).append(s["shard"])
+        kind = s.get("kind") if isinstance(s.get("kind"), str) and s.get("kind") else "?"
+        per_kind.setdefault(kind, []).append(record_name(s))
 
     stamp = time.strftime("%Y%m%d-%H%M", time.gmtime())
     human = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
@@ -1014,36 +1065,49 @@ def aggregate(artifacts: Path, publish: bool) -> int:
              f"- 샤드 **{ok_count}/{len(shards)}** 측정 완료 · 결함 오류 **{len(errors)}** / 경고 **{len(warns)}**",
              f"- 종류: " + ", ".join(f"{k} {len(v)}" for k, v in sorted(per_kind.items())), "",
              "| 샤드 | 종류 | 결과 | 핵심 측정 | 오류 | 경고 |", "|---|---|---|---|---|---|"]
-    for s in sorted(shards, key=lambda x: (x.get("kind", ""), x.get("shard", ""))):
-        fs = s.get("findings") or []
-        metric = s.get("metrics") or {}
+    for s in sorted(shards, key=lambda x: (str(x.get("kind", "")), record_name(x))):
+        fs = record_findings(s)
+        metric = record_metrics(s)
         head = next((f"{k}={v}" for k, v in metric.items()
                      if k in ("up_of", "up", "min_contrast", "worst_overflow_px",
                               "hard_errors", "hard", "passed", "ttfb_median_ms", "cls_max",
                               "under_44px_in_viewport", "repos", "load_ms", "status",
                               "latency_median_ms", "findings", "endpoints")), "")
-        lines.append(f"| `{s['shard']}` | {s.get('kind')} | "
+        lines.append(f"| `{record_name(s)}` | {s.get('kind')} | "
                      f"{'✅' if s.get('ok') else '⛔'} | {head} | "
-                     f"{sum(1 for f in fs if f['severity'] == 'error')} | "
-                     f"{sum(1 for f in fs if f['severity'] == 'warn')} |")
+                     f"{sum(1 for f in fs if severity_of(f) == 'error')} | "
+                     f"{sum(1 for f in fs if severity_of(f) == 'warn')} |")
     if errors:
-        lines += ["", "## 오류", ""] + [f"- `{shard}` · {f['item']} — {f['detail']}" for shard, f in errors[:20]]
+        lines += ["", "## 오류", ""] + [f"- `{shard}` · {f.get('item', '')} — {f.get('detail', '')}"
+                                        for shard, f in errors[:20]]
     if warns:
-        lines += ["", "## 경고", ""] + [f"- `{shard}` · {f['item']} — {f['detail']}" for shard, f in warns[:20]]
+        lines += ["", "## 경고", ""] + [f"- `{shard}` · {f.get('item', '')} — {f.get('detail', '')}"
+                                       for shard, f in warns[:20]]
+    if skipped:
+        lines += ["", f"## 건너뛴 아티팩트 {len(skipped)}장", ""] + [
+            f"- `{s.get('file')}` — {s.get('reason')}" for s in skipped[:10]]
 
     failure_causes = summarize_failures(shards)
     failure_doc = failure_latest = None
     if bad_shards:
-        lines += ["", "## 실패 원인 분류", "", "| 원인 | 샤드 수 | 샤드 |", "|---|---|---|"]
-        for cause in FAILURE_CAUSES:
-            names = failure_causes[cause]
-            lines.append(f"| {FAILURE_LABELS[cause]} | {len(names)} | "
-                         + (", ".join(f"`{n}`" for n in names) or "-") + " |")
+        cause_rows = [f"| {FAILURE_LABELS[cause]} | {len(failure_causes[cause])} | "
+                      + (", ".join(f"`{n}`" for n in failure_causes[cause]) or "-") + " |"
+                      for cause in FAILURE_CAUSES]
+        # 실패한 샤드마다 원인과 첫 근거 한 줄. 다음 AI가 같은 실패를 반복하지 않도록.
+        evidence_rows = []
+        for rec in bad_recs:
+            first = next((str(f.get("item") or f.get("detail") or "")
+                          for f in record_findings(rec)), "")
+            hint = str(rec.get("note") or first or "").replace("\n", " ")[:120]
+            evidence_rows.append(f"| `{record_name(rec)}` | {FAILURE_LABELS[classify_failure(rec)]} | {hint} |")
+        lines += ["", "## 실패 원인 분류", "", "| 원인 | 샤드 수 | 샤드 |", "|---|---|---|"] + cause_rows
         failure_doc = ROOT / "docs" / "swarm-intel" / "failures" / f"{stamp}.md"
         failure_latest = ROOT / "docs" / "swarm-intel" / "failures" / "latest.md"
-        failure_text_md = "\n".join([f"# 스웜 실패 원인 분류 — {human}", "",
-                                     f"- 측정 못 한 샤드 **{len(bad_shards)}/{len(shards)}**", ""]
-                                    + lines[lines.index("## 실패 원인 분류") + 1:]) + "\n"
+        failure_text_md = "\n".join(
+            [f"# 스웜 실패 원인 분류 — {human}", "",
+             f"- 측정 못 한 샤드 **{len(bad_shards)}/{len(shards)}**", "",
+             "| 원인 | 샤드 수 | 샤드 |", "|---|---|---|"] + cause_rows
+            + ["", "| 샤드 | 원인 | 근거 |", "|---|---|---|"] + evidence_rows) + "\n"
         failure_doc.parent.mkdir(parents=True, exist_ok=True)
         failure_doc.write_text(failure_text_md)
         failure_latest.write_text(failure_text_md)
@@ -1075,9 +1139,11 @@ def aggregate(artifacts: Path, publish: bool) -> int:
     report = {"generated": human, "shards": len(shards), "ok": ok_count,
               "failed_shards": bad_shards, "failure_causes": failure_causes,
               "errors": len(errors), "warnings": len(warns),
+              "skipped_artifacts": skipped,
               "kinds": {k: len(v) for k, v in per_kind.items()},
               "ops_actions": [a["kind"] for a in ops["actions"]],
-              "detail": [{k: s.get(k) for k in ("shard", "kind", "ok", "metrics", "findings")}
+              "detail": [{"shard": record_name(s), "kind": s.get("kind"), "ok": bool(s.get("ok")),
+                          "metrics": record_metrics(s), "findings": record_findings(s)}
                          for s in shards]}
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "swarm-summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
@@ -1135,7 +1201,8 @@ def aggregate(artifacts: Path, publish: bool) -> int:
         body += ["### 개선 큐 (`govern/ops-requests/` → governor_sync)", ""]
         body += [f"- `{a['kind']}` — {a['title']}" for a in ops["actions"]] + [""]
     if errors:
-        body += ["### 오류 상세", ""] + [f"- `{shard}` {f['item']} — {f['detail']}" for shard, f in errors[:10]] + [""]
+        body += ["### 오류 상세", ""] + [f"- `{shard}` {f.get('item', '')} — {f.get('detail', '')}"
+                                        for shard, f in errors[:10]] + [""]
     if intel_files:
         body += [f"### 인텔", "", f"- `{intel_doc.relative_to(ROOT)}` · `docs/swarm-intel/latest.md`", ""]
     body += ["_4시간마다 도는 `cockroach-swarm.yml` 이 만들었습니다. 비밀값은 담지 않습니다._"]

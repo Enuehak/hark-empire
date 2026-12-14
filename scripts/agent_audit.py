@@ -177,8 +177,11 @@ def panel():
 
 def facts_from(ui, probe):
     rows = []
-    by_name = {r.get("name"): r for r in (probe.get("results") or [])
-               if r.get("kind") == "http"}
+    probe = probe if isinstance(probe, dict) else {}
+    ui = ui if isinstance(ui, dict) else {}
+    probe_rows = [r for r in (probe.get("results") or [])
+                  if isinstance(r, dict) and r.get("kind") == "http"]
+    by_name = {r.get("name"): r for r in probe_rows}
     for name, alias in SURFACE_ALIAS.items():
         r = by_name.get(name)
         if not r:
@@ -201,14 +204,17 @@ def facts_from(ui, probe):
             "score": v.get("score"),
             "passed": v.get("passed"),
             "issues": (v.get("issues") or [])[:8],
+            # agent_ui 는 검사 항목을 {"code": ...} 로 쓴다. 예전에 "name" 으로 읽어서
+            # 콘솔 오류가 항상 0으로 집계됐으므로 두 키를 모두 받는다.
             "console_errors": sum(1 for c in (v.get("checks") or [])
-                                  if "console" in (c.get("name") or "") and not c.get("ok")),
+                                  if isinstance(c, dict) and not c.get("ok")
+                                  and "console" in str(c.get("code") or c.get("name") or "")),
         }
     # 회귀 평가셋: 단순 200이 아니라 "도구가 실제로 돌았나 · 기억을 회수하나 · 지연이 예산 안인가"
     tool = by_name.get("autoheal-tool") or {}
     mem = by_name.get("memory-hub") or {}
-    slow = [r["name"] for r in (probe.get("results") or [])
-            if r.get("kind") == "http" and r.get("within_budget") is False
+    slow = [r.get("name") for r in probe_rows
+            if r.get("within_budget") is False
             and not str(r.get("name", "")).startswith("gh:")]
     reg = {
         "tool_execution": {"ok": bool(tool.get("ok")),
@@ -225,8 +231,9 @@ def facts_from(ui, probe):
     return {"surfaces": rows, "ui_audit": ui_facts, "regression": reg,
             "probe_summary": {"up": probe.get("up"), "total": probe.get("total"),
                               "median_ms": (probe.get("latency_ms") or {}).get("median"),
-                              "down": [r["name"] for r in (probe.get("results") or [])
-                                       if not r.get("ok") and not str(r.get("name", "")).startswith("gh:")]},
+                              "down": [r.get("name") for r in probe_rows
+                                       if not r.get("ok")
+                                       and not str(r.get("name", "")).startswith("gh:")]},
             "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
 
@@ -260,7 +267,8 @@ STAB_WORDS = ("error", "traceback", "crash", "restart", "log", "안정", "오류
 
 def route(deductions):
     """감점 → task_runner가 실제로 실행할 수 있는 종류 하나로."""
-    text = " ".join(f"{d['item']} {d['why']}" for d in deductions).lower()
+    text = " ".join(f"{d.get('item', '')} {d.get('why', '')}"
+                     for d in (deductions or []) if isinstance(d, dict)).lower()
     if any(w in text for w in STAB_WORDS):
         return "stability_perf_audit"
     if any(w in text for w in FLEET_WORDS):

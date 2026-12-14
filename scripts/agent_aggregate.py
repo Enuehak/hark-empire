@@ -27,6 +27,7 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[1]).resolve()
 sys.path.insert(0, str(ROOT / "scripts"))
+import patch_guard  # noqa: E402 - scripts/ is on the path above (경로 규칙 공유)
 OUT = Path(os.environ.get("OUT_DIR", "out"))
 OUT.mkdir(parents=True, exist_ok=True)
 ART = Path(os.environ.get("ARTIFACTS_DIR", "artifacts"))
@@ -44,26 +45,45 @@ BRANCH_PREFIX = "agent/auto-"
 
 
 def load(path, default=None):
-    p = Path(path)
-    if not p.is_file():
+    p = Path(path) if path else None
+    if p is None or not p.is_file():
         return default
     try:
         return json.loads(p.read_text())
     except Exception as e:  # noqa: BLE001
-        print(f"[warn] {path}: {e}")
+        print(f"[warn] {path}: {type(e).__name__}: {e}")
         return default
+
+
+def as_dict(value) -> dict:
+    """리포트 JSON 의 최상위가 객체가 아니면 빈 객체로 — 이후 .get 호출이 죽지 않게."""
+    return value if isinstance(value, dict) else {}
+
+
+def load_report(artifact: str, name: str) -> dict:
+    """아티팩트 폴더 안의 리포트 한 장. 없거나 형식이 틀리면 빈 dict."""
+    path = find_in(artifact, name)
+    return as_dict(load(path)) if path else {}
 
 
 def find(name):
     """Locate a report inside the downloaded artifacts (any nesting)."""
-    hits = sorted(ART.glob(f"**/{name}"))
+    try:
+        hits = sorted(ART.glob(f"**/{name}"))
+    except OSError:
+        return None
     return hits[0] if hits else None
 
 
 def find_in(artifact, name):
     """Locate a report inside one named artifact directory."""
     root = ART / artifact
-    hits = sorted(root.glob(f"**/{name}")) if root.is_dir() else []
+    if not root.is_dir():
+        return None
+    try:
+        hits = sorted(root.glob(f"**/{name}"))
+    except OSError:
+        return None
     return hits[0] if hits else None
 
 
@@ -106,6 +126,18 @@ def server_post(path, payload, timeout=90):
 
 
 # ------------------------------------------------------------------ patch gate
+# agent_code 의 게이트와 같은 구역·같은 규칙. 경로 해석은 patch_guard 한 곳에서만 한다.
+ALLOWED_PREFIX = ("scripts/", "tests/", ".github/ci/", "docs/")
+ALLOWED_FILES = ("README.md",)
+SUITE = [sys.executable, "-m", "pytest", "-q", "tests", "--ignore=tests/test_e2e.py",
+         "-p", "no:cacheprovider"]
+SECRET_PATTERNS = (
+    r"ghp_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"\bsk-[A-Za-z0-9]{20,}",
+    r"\bAKIA[0-9A-Z]{16}\b", r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    r"(?i)\b(password|passwd|secret|api[_-]?key)\s*[:=]\s*[\"'][^\"']{12,}",
+)
+
+
 def syntax_check(*dirs):
     bad = []
     for d in dirs:
@@ -129,41 +161,109 @@ def ruff_cmd():
     return [sys.executable, "-m", "ruff"]
 
 
-def validate_patch(patch):
-    files = patch.get("files") or []
-    for f in files:
-        path = f["path"]
-        if path.startswith(".github/workflows/") or path.startswith(".git/"):
-            return {"ok": False, "reason": f"{path} is off limits", "results": []}
-        if not (path in ("README.md",) or path.startswith(
-                ("scripts/", "tests/", ".github/ci/", "docs/"))):
-            return {"ok": False, "reason": f"{path} is outside the writable area",
-                    "results": []}
-    ruff = ruff_cmd()
-    written = []
-    for f in files:
-        target = ROOT / f["path"]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f["content"])
-        written.append(f["path"])
-    results = [
-        {"name": "syntax", **syntax_check("scripts", "tests")},
-        {"name": "pytest", **run([sys.executable, "-m", "pytest", "-q",
-                                  "tests/test_model_rate_limit.py", "-p", "no:cacheprovider"])},
-    ]
-    if ruff:
-        results.append({"name": "ruff_fatal_changed",
-                        **run([*ruff, "check", *written, "--output-format", "concise",
-                               "--select", "E9,F63,F7,F82"])})
-    ok = all(r["rc"] == 0 for r in results)
-    for path in written:
+def restore_worktree(paths):
+    """되돌린 경로 목록. 추적되지 않는 새 파일은 지우고, 새로 생긴 빈 폴더도 걷어낸다."""
+    restored, leftover = [], []
+    for path in paths:
         subprocess.run(["git", "checkout", "--", path], cwd=ROOT, capture_output=True)
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=ROOT,
                                  capture_output=True)
         if tracked.returncode != 0:
-            (ROOT / path).unlink(missing_ok=True)
-    return {"ok": ok, "files": written,
-            "results": [{"name": r["name"], "rc": r["rc"], "out": r["out"][:800]} for r in results]}
+            target = patch_guard.resolve_within(ROOT, path)
+            try:
+                (target or (ROOT / path)).unlink(missing_ok=True)
+            except OSError:
+                leftover.append(path)
+                continue
+            _prune_empty_dirs((target or (ROOT / path)).parent)
+        restored.append(path)
+    return {"restored": restored, "leftover": leftover}
+
+
+def _prune_empty_dirs(start, stop=None) -> None:
+    """패치가 만든 빈 디렉터리를 저장소 뿌리까지만 거슬러 올라가며 지운다."""
+    stop = Path(stop or ROOT).resolve()
+    current = Path(start).resolve()
+    while current != stop and stop in current.parents:
+        try:
+            current.rmdir()
+        except OSError:
+            return
+        current = current.parent
+
+
+def suite_command() -> list:
+    """전체 테스트 모음 명령.
+
+    단위 테스트 안에서 이 게이트를 부르면(`PYTEST_CURRENT_TEST`) 스스로를 다시 돌리게 되어
+    무한 중첩이 되므로, 그때는 좁은 단위 파일만 쓴다. CI 실제 실행에서는 전체 모음이다.
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return [sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
+                "-p", "no:cacheprovider"]
+    return list(SUITE)
+
+
+def validate_patch(patch):
+    """재검증: 경로·크기·비밀값 → 컴파일 → 전체 테스트 모음 → 변경 파일 lint.
+
+    코드 에이전트의 1차 게이트를 믿지 않는다. 여기서는 전체 테스트 모음(tests/, e2e 제외)을
+    돌리기 때문에 다른 모듈을 깨는 패치도 PR 직전에 걸린다. 반려할 때는 reason 에 어느
+    검사가 왜 실패했는지를 남긴다 — 조용한 "검증 실패"는 다음 AI가 재현할 수 없다.
+    """
+    raw = patch.get("files") if isinstance(patch, dict) else None
+    offlimits = [p for p in (patch_guard.normalize_repo_path(item.get("path"))
+                             for item in (raw if isinstance(raw, list) else [])
+                             if isinstance(item, dict))
+                 if p and p.startswith((".github/workflows/", ".git/"))]
+    if offlimits:
+        return {"ok": False, "reason": "; ".join(f"{p} is off limits" for p in offlimits)[:600],
+                "problems": offlimits, "files": [], "results": []}
+    accepted, problems = patch_guard.check_files(
+        raw, prefixes=ALLOWED_PREFIX, files=ALLOWED_FILES, secret_patterns=SECRET_PATTERNS)
+    if problems:
+        return {"ok": False, "reason": "rejected before running: " + "; ".join(problems)[:600],
+                "problems": problems, "files": [], "results": []}
+
+    ruff = ruff_cmd()
+    written = []
+    for f in accepted:
+        target = patch_guard.resolve_within(ROOT, f["path"])
+        if target is None:  # 정규화 후에도 저장소 밖 — 있을 수 없지만 확인한다
+            return {"ok": False, "reason": f"{f['path']} escapes the repository",
+                    "problems": [f["path"]], "files": [], "results": []}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f["content"])
+        written.append(f["path"])
+
+    results = [
+        {"name": "syntax", **syntax_check("scripts", "tests")},
+        {"name": "pytest", **run(suite_command(), timeout=900)},
+    ]
+    if results[-1]["rc"] in (4, 5):  # 수집된 테스트가 없으면 알려진 단위 파일로 대체
+        results[-1] = {"name": "pytest", **run([
+            sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
+            "-p", "no:cacheprovider"])}
+    if ruff and written:
+        results.append({"name": "ruff_fatal_changed",
+                        **run([*ruff, "check", *written, "--output-format", "concise",
+                               "--select", "E9,F63,F7,F82"])})
+    # 패치가 추가·수정한 테스트만 따로 — 실패 메시지를 좁게 영해야 고칠 때 쓸모가 있다
+    changed_tests = [p for p in written
+                     if p.startswith("tests/") and p.endswith(".py") and "conftest" not in p]
+    if changed_tests:
+        results.append({"name": "patch_tests", **run([
+            sys.executable, "-m", "pytest", "-q", *changed_tests, "-p", "no:cacheprovider"])})
+
+    cleanup = restore_worktree(written)
+    failed = [f"{r['name']} (rc={r['rc']})" for r in results if r["rc"] != 0]
+    ok = not failed
+    return {"ok": ok,
+            "reason": "" if ok else "failed checks: " + ", ".join(failed),
+            "failed_checks": [r["name"] for r in results if r["rc"] != 0],
+            "files": written, "cleanup": cleanup,
+            "results": [{"name": r["name"], "rc": r["rc"], "out": r["out"][:800]}
+                        for r in results]}
 
 
 def ensure_label():
@@ -230,7 +330,32 @@ def open_ops_pr(audit):
             "labelled": labelled}
 
 
+def safe_files(patch) -> list:
+    """발행 직전 한 번 더 추리는 파일 목록 — 허용 구역 밖·저장소 밖·빈 내용은 버린다."""
+    if not isinstance(patch, dict):
+        return []
+    out = []
+    for item in patch.get("files") or []:
+        if not isinstance(item, dict):
+            continue
+        path = patch_guard.normalize_repo_path(item.get("path"))
+        content = item.get("content")
+        if path is None or not isinstance(content, str) or not content.strip():
+            continue
+        if path.startswith((".github/workflows/", ".git/")):
+            continue
+        if not patch_guard.is_allowed(path, ALLOWED_PREFIX, ALLOWED_FILES):
+            continue
+        if patch_guard.resolve_within(ROOT, path) is None:
+            continue
+        out.append({"path": path, "content": content})
+    return out
+
+
 def open_pr(patch, ui_issues):
+    files = safe_files(patch)
+    if not files:
+        return {"ok": False, "error": "no file in the patch may be published"}
     stamp = time.strftime("%Y%m%d-%H%M")
     branch = f"{BRANCH_PREFIX}{stamp}"
     open_prs = run(["gh", "pr", "list", "--state", "open", "--json", "headRefName",
@@ -244,14 +369,14 @@ def open_pr(patch, ui_issues):
                 ["git", "config", "user.email", "auto-agent@users.noreply.github.com"],
                 ["git", "checkout", "-b", branch]):
         steps.append({"cmd": " ".join(cmd), **run(cmd)})
-    for f in patch["files"]:
-        target = ROOT / f["path"]
+    for f in files:
+        target = patch_guard.resolve_within(ROOT, f["path"])
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(f["content"])
     body = ["## auto-agent patch", "",
             patch.get("summary", ""), "",
             f"- 모델: `{patch.get('model', '?')}`",
-            f"- 파일: {', '.join(f['path'] for f in patch['files'])}",
+            f"- 파일: {', '.join(f['path'] for f in files)}",
             f"- 위험도 메모: {patch.get('risks') or '-'}", "",
             "### 검증", "- compileall / pytest / ruff 통과 (workflow 재검증)", ""]
     if ui_issues:
@@ -259,7 +384,7 @@ def open_pr(patch, ui_issues):
     body.append(f"_2시간마다 도는 `auto-coding-ui-agent.yml`이 만들었습니다. "
                 f"검증을 통과한 패치만 `{LABEL}` 라벨로 이 PR에 옵니다._")
     (OUT / "pr-body.md").write_text("\n".join(body))
-    add = run(["git", "add", "--"] + [f["path"] for f in patch["files"]])
+    add = run(["git", "add", "--"] + [f["path"] for f in files])
     commit = run(["git", "commit", "-m",
                   f"auto-agent: {patch.get('summary', 'automated improvement')[:60]}"])
     push = run(["git", "push", "-u", "origin", branch])
@@ -282,14 +407,15 @@ def open_pr(patch, ui_issues):
 
 def main():
     t0 = time.monotonic()
+    OUT.mkdir(parents=True, exist_ok=True)   # OUT_DIR 를 바꾼 실행에서도 리포트를 잃지 않게
     ui = {}
     for view, artifact in (("desktop", "ui-desktop"), ("mobile", "ui-mobile")):
-        p = find_in(artifact, "ui-report.json")
-        if p:
-            ui[view] = load(p)
-    code = load(find_in("code-agent", "code-report.json") or "") or {}
-    patch = load(find_in("code-agent", "patch.json") or "") or {}
-    probe = load(find_in("api-probe", "probe-report.json") or "") or {}
+        report = load_report(artifact, "ui-report.json")
+        if report:
+            ui[view] = report
+    code = load_report("code-agent", "code-report.json")
+    patch = load_report("code-agent", "patch.json")
+    probe = load_report("api-probe", "probe-report.json")
 
     audit = {}
     # 부분 측정(예: mode=audit → 프로브·UI 한쪽 누락)으로는 감사·감점 PR을 만들지 않는다.
@@ -299,18 +425,20 @@ def main():
     elif AUDIT:
         try:
             import agent_audit  # noqa: PLC0415
-            audit = agent_audit.run_audit(ui, probe)
+            audit = as_dict(agent_audit.run_audit(ui, probe))
         except Exception as e:  # noqa: BLE001 - the audit never breaks the run
             audit = {"kind": "blind-audit", "error": f"{type(e).__name__}: {str(e)[:200]}"}
 
     ui_scores = {k: (v or {}).get("score") for k, v in ui.items()}
     ui_issues = sorted({i for v in ui.values() for i in ((v or {}).get("issues") or [])})
     probe_up = f"{probe.get('up')}/{probe.get('total')}" if probe else "n/a"
-    static_findings = (code.get("static") or {}).get("findings", []) if code else []
+    static = code.get("static") if isinstance(code.get("static"), dict) else {}
+    static_findings = static.get("findings") if isinstance(static.get("findings"), list) else []
+    probe_rows = [r for r in (probe.get("results") or []) if isinstance(r, dict)]
 
     # 외부 통치자의 진단: 이름 붙인 5개 표면을 한 표로 모은다.
-    by_name = {r.get("name"): r for r in (probe.get("results") or [])}
-    slow_eps = [r.get("name") for r in (probe.get("results") or [])
+    by_name = {r.get("name"): r for r in probe_rows}
+    slow_eps = [r.get("name") for r in probe_rows
                 if r.get("kind") == "http" and r.get("within_budget") is False
                 and not str(r.get("name", "")).startswith("gh:")]
     regression = {
@@ -347,7 +475,7 @@ def main():
                "passed": all((v or {}).get("passed") for v in ui.values()) if ui else None},
         "probe": {"up": probe.get("up"), "total": probe.get("total"),
                   "latency_ms": probe.get("latency_ms"), "slow": probe.get("slow"),
-                  "down": [r["name"] for r in (probe.get("results") or []) if not r.get("ok")]},
+                  "down": [r.get("name") for r in probe_rows if not r.get("ok")]},
         "audit": {k: audit.get(k) for k in ("median", "min", "max", "panel_ok",
                                             "deductions", "verdicts", "error")},
         "code": {"static_findings": static_findings,
@@ -371,7 +499,9 @@ def main():
             report["publish"].update(open_pr(patch, ui_issues))
         else:
             report["publish"]["ok"] = False
-            report["publish"]["error"] = "patch failed re-validation in aggregate"
+            report["publish"]["error"] = ("patch failed re-validation in aggregate"
+                                           + (": " + check["reason"] if check.get("reason") else ""))
+            report["publish"]["failed_checks"] = check.get("failed_checks") or []
 
     # ---- 1b. 감사 감점 → ops-request PR (시크릿 없이도 서버 큐까지 닿는 길)
     report["audit_publish"] = None
