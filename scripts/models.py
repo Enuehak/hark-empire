@@ -11,11 +11,28 @@ DEFAULT = ["What is 17*23? Answer with the number only.", "Translate to Korean: 
            "Write a Python one-liner that reverses a string s.", "Name the capital of Australia in one word."]
 
 
+def parse_models(value):
+    """Comma-separated model list; blanks and duplicates dropped, order kept."""
+    seen, out = set(), []
+    for item in (value or "").split(","):
+        item = item.strip()
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def parse_prompts(value):
+    """One prompt per line; blank lines dropped, falls back to DEFAULT."""
+    prompts = [line.strip() for line in (value or "").splitlines() if line.strip()]
+    return prompts or list(DEFAULT)
+
+
 def main():
     base = os.environ.get("BASE_URL", "").rstrip("/")
-    models = [m.strip() for m in os.environ.get("MODEL", "").split(",") if m.strip()]
+    models = parse_models(os.environ.get("MODEL", ""))
     key = os.environ.get("LLM_API_KEY", "")
-    prompts = [p.strip() for p in os.environ.get("SHARD_TARGETS", "").splitlines() if p.strip()] or DEFAULT
+    prompts = parse_prompts(os.environ.get("SHARD_TARGETS", ""))
     budget = TokenBudget(int(os.environ.get("MODEL_TPM") or 8000))
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     md, data = [], []
