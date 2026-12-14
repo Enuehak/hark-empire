@@ -901,6 +901,54 @@ ACTION_KIND = {
 }
 
 
+# 샤드 실패 원인 분류 (집계 요약용). 우선순위: selector → timeout → network → other.
+# "Timeout ... waiting for locator" 처럼 셀렉터 때문에 생긴 타임아웃은 selector 로 센다.
+FAILURE_CAUSES = ("timeout", "network", "selector", "other")
+FAILURE_LABELS = {"timeout": "타임아웃", "network": "네트워크", "selector": "셀렉터 불일치", "other": "기타"}
+_SELECTOR_HINTS = ("waiting for selector", "waiting for locator", "strict mode violation", "no node found",
+                   "element not found", "locator(", "selector", "셀렉터", "마커 없음", "marker")
+_TIMEOUT_HINTS = ("timeout", "timed out", "time out", "deadline exceeded", "시간 초과", "타임아웃")
+_NETWORK_HINTS = ("net::", "err_", "connection", "econn", "dns", "name or service not known",
+                  "name resolution", "unreachable", "urlopen error", "ssl", "certificate",
+                  "http 502", "http 503", "http 504", "네트워크", "연결 실패")
+
+
+def failure_text(rec: dict) -> str:
+    """샤드 결과 한 장에서 실패 원인을 읽을 만한 문자열을 모은다. 값이 비거나 형식이 달라도 죽지 않는다."""
+    parts = [str(rec.get("note") or "")]
+    for f in rec.get("findings") or []:
+        if isinstance(f, dict):
+            parts.append(str(f.get("item") or ""))
+            parts.append(str(f.get("detail") or ""))
+    metrics = rec.get("metrics")
+    if isinstance(metrics, dict):
+        for k in ("error", "reason", "status"):
+            if metrics.get(k) is not None:
+                parts.append(str(metrics[k]))
+    return " ".join(parts).lower()
+
+
+def classify_failure(rec: dict) -> str:
+    """측정 못 한 샤드(ok=False)의 원인을 timeout/network/selector/other 중 하나로 분류한다."""
+    text = failure_text(rec if isinstance(rec, dict) else {})
+    if any(h in text for h in _SELECTOR_HINTS):
+        return "selector"
+    if any(h in text for h in _TIMEOUT_HINTS):
+        return "timeout"
+    if any(h in text for h in _NETWORK_HINTS):
+        return "network"
+    return "other"
+
+
+def summarize_failures(shards: list) -> dict:
+    """{원인: [샤드 이름...]} — 원인 4종 키는 항상 있고, ok=False 샤드만 센다."""
+    out: dict[str, list] = {c: [] for c in FAILURE_CAUSES}
+    for rec in shards:
+        if isinstance(rec, dict) and not rec.get("ok"):
+            out[classify_failure(rec)].append(str(rec.get("shard") or "?"))
+    return out
+
+
 def load_shards(artifacts: Path) -> list:
     out = []
     paths = list(artifacts.rglob("shard-*.json")) if artifacts.exists() else []
@@ -983,6 +1031,23 @@ def aggregate(artifacts: Path, publish: bool) -> int:
     if warns:
         lines += ["", "## 경고", ""] + [f"- `{shard}` · {f['item']} — {f['detail']}" for shard, f in warns[:20]]
 
+    failure_causes = summarize_failures(shards)
+    failure_doc = failure_latest = None
+    if bad_shards:
+        lines += ["", "## 실패 원인 분류", "", "| 원인 | 샤드 수 | 샤드 |", "|---|---|---|"]
+        for cause in FAILURE_CAUSES:
+            names = failure_causes[cause]
+            lines.append(f"| {FAILURE_LABELS[cause]} | {len(names)} | "
+                         + (", ".join(f"`{n}`" for n in names) or "-") + " |")
+        failure_doc = ROOT / "docs" / "swarm-intel" / "failures" / f"{stamp}.md"
+        failure_latest = ROOT / "docs" / "swarm-intel" / "failures" / "latest.md"
+        failure_text_md = "\n".join([f"# 스웜 실패 원인 분류 — {human}", "",
+                                     f"- 측정 못 한 샤드 **{len(bad_shards)}/{len(shards)}**", ""]
+                                    + lines[lines.index("## 실패 원인 분류") + 1:]) + "\n"
+        failure_doc.parent.mkdir(parents=True, exist_ok=True)
+        failure_doc.write_text(failure_text_md)
+        failure_latest.write_text(failure_text_md)
+
     # 인텔 병합 → docs/swarm-intel/
     intel_files = sorted(list(artifacts.rglob("intel-*.md"))) if artifacts.exists() else []
     intel_files += sorted(OUT.glob("intel-*.md"))
@@ -1008,7 +1073,8 @@ def aggregate(artifacts: Path, publish: bool) -> int:
         lines += [f"- `{a['kind']}` — {a['title']}" for a in ops["actions"]]
 
     report = {"generated": human, "shards": len(shards), "ok": ok_count,
-              "failed_shards": bad_shards, "errors": len(errors), "warnings": len(warns),
+              "failed_shards": bad_shards, "failure_causes": failure_causes,
+              "errors": len(errors), "warnings": len(warns),
               "kinds": {k: len(v) for k, v in per_kind.items()},
               "ops_actions": [a["kind"] for a in ops["actions"]],
               "detail": [{k: s.get(k) for k in ("shard", "kind", "ok", "metrics", "findings")}
@@ -1026,8 +1092,8 @@ def aggregate(artifacts: Path, publish: bool) -> int:
     if not publish:
         print("publish=false — PR을 만들지 않습니다.")
         return 0
-    if not (intel_files or ops["actions"]):
-        print("게시할 변경이 없습니다 (인텔 없음·개선 큐 없음).")
+    if not (intel_files or ops["actions"] or failure_doc):
+        print("게시할 변경이 없습니다 (인텔 없음·개선 큐 없음·실패 샤드 없음).")
         return 0
 
     def run(cmd: list) -> dict:
@@ -1045,7 +1111,8 @@ def aggregate(artifacts: Path, publish: bool) -> int:
         return 0
 
     branch = f"swarm/{stamp}"
-    files = [str(p.relative_to(ROOT)) for p in (intel_doc, ops_doc) if p and p.exists()]
+    files = [str(p.relative_to(ROOT)) for p in (intel_doc, ops_doc, failure_doc, failure_latest)
+             if p and p.exists()]
     for cmd in (["git", "config", "user.name", "hark-cockroach-swarm"],
                 ["git", "config", "user.email", "swarm@users.noreply.github.com"],
                 ["git", "checkout", "-b", branch]):
