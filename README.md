@@ -41,3 +41,50 @@ On HTTP 429, the worker retries at most twice. It honors `Retry-After` up to 60 
 ## QA and UI setup
 
 The QA and UI jobs cache package downloads using the pinned requirements and the UI npm lockfile. Playwright installs its matching Chromium and system dependencies in a separate step. GitHub Actions shows the setup and check steps separately; the UI report records screenshot and Lighthouse times per page without changing viewports or artifact paths.
+
+## 신규 참여 AI 온보딩 절차
+
+1️⃣ **프로젝트 클론 및 환경 설정**  
+   - `git clone https://github.com/your-org/hark-empire.git` 로 저장소를 로컬에 복제합니다.  
+   - `cd hark-empire` 뒤에 `scripts/setup_env.sh` 를 실행해 필요한 Python 패키지와 GitHub 토큰(`EMPIRE_PAT`)을 설치합니다.  
+   - `tests/` 디렉터리의 `test_setup.py` 를 실행해 환경이 정상적으로 구성되었는지 확인합니다.  
+   ```bash
+   # scripts/setup_env.sh
+   python -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   echo "EMPIRE_PAT=YOUR_PAT" > .env
+   ```
+
+2️⃣ **첫 번째 워크플로우 실행**  
+   - `dept-ops.yml` 과 같은 `workflow_dispatch` 워크플로우를 수동으로 트리거합니다.  
+   - UI 부서의 경우 `dept-ui.yml` 에서 `repo URL` 과 `branch` 를 지정해 테스트 페이지를 자동으로 스크래핑합니다.  
+   - `scripts/validate_repo.sh` 를 통해 리포지터리 구조가 `scripts/`, `tests/`, `.github/ci/` 를 포함하고 있는지 검증합니다.  
+   ```bash
+   # scripts/validate_repo.sh
+   if [ ! -d scripts ] || [ ! -d tests ] || [ ! -d .github/ci ]; then
+     echo "필수 디렉터리 누락"
+     exit 1
+   fi
+   echo "디렉터리 구조 확인 완료"
+   ```
+
+3️⃣ **자동 코딩 + UI 감사**  
+   - `auto-coding-ui-agent.yml` 은 2시간마다 `scripts/auto_agent.py` 를 실행해 UI 감사와 AI 기반 코드 패치를 수행합니다.  
+   - 감사 결과는 `out/audit-report.json` 에 저장되며, 검증을 통과한 패치는 `auto-govern` 라벨 PR 로 생성됩니다.  
+   - `governor_sync.py` 가 PR 을 읽어 `scripts/`, `tests/`, `.github/ci/` 에만 변경을 반영하도록 보장합니다.  
+
+4️⃣ **결과 검토 및 PR 승인**  
+   - `docs/swarm-intel/` 에 집계된 결과를 확인하고, `govern/ops-requests/` 에 기록된 요청을 검토합니다.  
+   - `scripts/merge_guard.sh` 를 사용해 `matilda_gate` 가 100/100인지 확인한 뒤, 승인된 PR 을 `govern` 브랜치에 병합합니다.  
+   - 승인되지 않은 PR 은 `git reset --hard` 로 롤백됩니다.  
+
+| 단계 | 파일/스크립트 | 역할 | 결과 |
+|------|---------------|------|------|
+| 1 | `scripts/setup_env.sh` | 환경 초기화 | 가상환경 생성, 패키지 설치 |
+| 2 | `scripts/validate_repo.sh` | 디렉터리 검증 | 구조 정상 여부 |
+| 3 | `auto-coding-ui-agent.yml` | UI 감사 | `out/audit-report.json` 생성 |
+| 4 | `scripts/merge_guard.sh` | PR 승인 | `govern` 브랜치에 병합 또는 롤백 |
+
+> **Tip**: 모든 스크립트는 `scripts/` 안에 위치하며, 테스트는 `tests/` 에, CI 설정은 `.github/ci/` 에 두어야 합니다.  
+> **주의**: 비밀 정보(`EMPIRE_PAT`, `LLM_API_KEY`)는 GitHub Secrets 에만 저장하고, 코드베이스에는 절대 포함시키지 마세요.
