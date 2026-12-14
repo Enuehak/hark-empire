@@ -49,11 +49,16 @@ def check(code, ok, points, detail):
 
 def viewports():
     want = (os.environ.get("UI_VIEWPORTS") or "both").strip().lower()
+    all_views = [("360", {"width": 360, "height": 800}, True),
+                 ("768", {"width": 768, "height": 900}, True),
+                 ("1440", {"width": 1440, "height": 900}, False)]
     if want == "desktop":
-        return [("desktop", DESKTOP, False)]
+        return [all_views[-1]]
     if want == "mobile":
-        return [("mobile", MOBILE, True)]
-    return [("desktop", DESKTOP, False), ("mobile", MOBILE, True)]
+        return [all_views[0]]
+    if want == "tablet":
+        return [all_views[1]]
+    return all_views
 
 
 def pages():
@@ -121,6 +126,40 @@ DOCK = """() => {
                           || d.bottom > innerHeight + 0.5) : false};
 }"""
 
+LAYOUT = """() => {
+  const selector = 'a[href],button,input:not([type=hidden]),textarea,select,[role="button"],[role="link"],[tabindex]:not([tabindex="-1"])';
+  const visible = [...document.querySelectorAll(selector)].filter(e => {
+    const s = getComputedStyle(e), r = e.getBoundingClientRect();
+    return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0
+      && r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight
+      && r.right > 0 && r.left < innerWidth;
+  });
+  const label = e => (e.getAttribute('aria-label') || e.innerText || e.value || e.title || e.tagName.toLowerCase())
+    .replaceAll(String.fromCharCode(10), ' ').trim().slice(0, 80);
+  const targets = visible.map((e, i) => {
+    const r = e.getBoundingClientRect();
+    return {i, tag: e.tagName.toLowerCase(), label: label(e), width: Math.round(r.width * 10) / 10,
+      height: Math.round(r.height * 10) / 10, x: Math.round(r.x), y: Math.round(r.y)};
+  });
+  const undersized = targets.filter(t => t.width < 44 || t.height < 44)
+    .map(t => ({tag:t.tag, label:t.label, width:t.width, height:t.height, x:t.x, y:t.y}));
+  const overlaps = [];
+  for (let i = 0; i < visible.length; i++) for (let j = i + 1; j < visible.length; j++) {
+    const a = visible[i], b = visible[j];
+    if (a.contains(b) || b.contains(a)) continue;
+    const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
+    const width = Math.min(ar.right, br.right) - Math.max(ar.left, br.left);
+    const height = Math.min(ar.bottom, br.bottom) - Math.max(ar.top, br.top);
+    if (width >= 4 && height >= 4 && width * height >= 64) overlaps.push({
+      first: label(a), second: label(b), area: Math.round(width * height),
+      first_tag: a.tagName.toLowerCase(), second_tag: b.tagName.toLowerCase()
+    });
+  }
+  return {viewport: {width: innerWidth, height: innerHeight}, target_count: targets.length,
+    undersized_count: undersized.length, undersized: undersized.slice(0, 100),
+    overlap_count: overlaps.length, overlaps: overlaps.slice(0, 100)};
+}"""
+
 CONTRAST = """() => {
   const parse = c => { const m = /rgba?\\(([^)]+)\\)/.exec(c || ''); if (!m) return null;
     const p = m[1].split(',').map(Number);
@@ -178,6 +217,7 @@ def measure(browser, label, path, viewport, tag, mobile=False):
         info["load_ms"] = int((time.monotonic() - t0) * 1000)
         info["title"] = page.title()
         info["overflow"] = page.evaluate(OVERFLOW)
+        info["layout"] = page.evaluate(LAYOUT)
         shot = SCREENS / f"{slug(label)}-{tag}.png"
         page.screenshot(path=str(shot))
         info["shot"] = shot.name
@@ -262,6 +302,17 @@ def main():
                         if over > 0:
                             issues.append(f"{path} ({tag}): horizontal overflow {over}px "
                                           f"from {ov.get('culprits') or 'unknown element'}")
+                        layout = info.get("layout") or {}
+                        small = layout.get("undersized") or []
+                        overlaps = layout.get("overlaps") or []
+                        check(f"touch_targets_{label}_{tag}", not small, 4,
+                              f"{len(small)} target(s) below 44px at {layout.get('viewport', {}).get('width')}px")
+                        check(f"target_overlap_{label}_{tag}", not overlaps, 4,
+                              f"{len(overlaps)} actionable overlap(s) at {layout.get('viewport', {}).get('width')}px")
+                        if small:
+                            issues.append(f"{path} ({tag}): {len(small)} target(s) below 44px: {small[:5]}")
+                        if overlaps:
+                            issues.append(f"{path} ({tag}): {len(overlaps)} actionable overlap(s): {overlaps[:5]}")
                         if label == "chat":
                             dock = info.get("dock") or {}
                             areas = [dock.get(k) or 0 for k in
@@ -310,6 +361,9 @@ def main():
         "issues": issues,
         "browser_error": browser_error,
         "pages": results,
+        "viewport_findings": [{"label": rec["label"], "path": rec["path"], "viewport": tag,
+                               "layout": info.get("layout", {})}
+                              for rec in results for tag, info in rec.get("browser", {}).items()],
         "screenshots": shots,
     }
     (OUT / "ui-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
