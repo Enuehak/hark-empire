@@ -994,7 +994,7 @@ def load_shards(artifacts: Path, skipped: list | None = None) -> list:
         paths += list(OUT.glob("shard-*.json"))
     except OSError:
         pass
-    seen = set()
+    seen: dict[str, Path] = {}
     for p in sorted(paths):
         try:
             rec = json.loads(p.read_text())
@@ -1007,9 +1007,15 @@ def load_shards(artifacts: Path, skipped: list | None = None) -> list:
         key = record_name(rec)
         key = p.stem if key == "?" else key
         if key in seen:
-            skipped.append({"file": p.name, "reason": f"duplicate shard '{key}'"})
+            # 같은 파일을 두 번 본 경우(OUT_DIR 와 ARTIFACTS_DIR 가 같다)는 조용히 넘긴다
+            try:
+                same_file = seen[key].resolve() == p.resolve()
+            except OSError:
+                same_file = False
+            if not same_file:
+                skipped.append({"file": p.name, "reason": f"duplicate shard '{key}'"})
             continue
-        seen.add(key)
+        seen[key] = p
         out.append(rec)
     return out
 

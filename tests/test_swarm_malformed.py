@@ -87,6 +87,18 @@ def test_load_shards_accepts_no_skipped_list(sandbox):
     assert [s["shard"] for s in swarm.load_shards(art)] == ["good"]
 
 
+def test_load_shards_does_not_report_the_same_file_twice_as_a_duplicate(sandbox):
+    """OUT_DIR 와 ARTIFACTS_DIR 를 같은 폴더로 둔 실행 — 같은 파일을 두 번 읽을 뿐이다."""
+    art = sandbox / "artifacts"
+    write(art / "shard-a.json", record("a"))
+    skipped = []
+
+    shards = swarm.load_shards(art, skipped)
+
+    assert [s["shard"] for s in shards] == ["a"]
+    assert skipped == []
+
+
 # ---------------------------------------------------------------- 방어적 접근자
 @pytest.mark.parametrize("rec,expected", [
     ({"shard": "ui-desktop"}, "ui-desktop"),
