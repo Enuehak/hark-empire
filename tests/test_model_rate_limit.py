@@ -64,3 +64,36 @@ class RateLimitTests(unittest.TestCase):
 
     def test_estimate_includes_utf8_byte_length(self):
         self.assertEqual(request_cost([{"content": "한"}]) - request_cost([{"content": "a"}]), 2)
+
+
+# ── Jake-Worker-Fleet 자동 추가: t8-retry (2026-12-14T14:55:06Z)
+def test_retry_after_seconds_parses_numeric_values():
+    assert retry_after_seconds("0") == 0.0
+    assert retry_after_seconds("2.5") == 2.5
+    assert retry_after_seconds(" 3.5 ") == 3.5
+
+
+def test_retry_after_seconds_parses_http_date_as_utc():
+    assert retry_after_seconds(
+        "Thu, 01 Jan 1970 00:01:00",
+        now=lambda: 0,
+    ) == 60.0
+
+
+def test_retry_after_seconds_respects_http_date_timezone():
+    assert retry_after_seconds(
+        "Thu, 01 Jan 1970 01:01:00 +0100",
+        now=lambda: 0,
+    ) == 60.0
+
+
+def test_retry_after_seconds_clamps_past_dates_to_zero():
+    assert retry_after_seconds(
+        "Thu, 01 Jan 1970 00:00:00",
+        now=lambda: 120,
+    ) == 0.0
+
+
+def test_retry_after_seconds_rejects_invalid_values():
+    for value in (None, "", "garbage", "NaN", "Infinity", "-1"):
+        assert retry_after_seconds(value) is None
