@@ -97,3 +97,31 @@ def test_retry_after_seconds_clamps_past_dates_to_zero():
 def test_retry_after_seconds_rejects_invalid_values():
     for value in (None, "", "garbage", "NaN", "Infinity", "-1"):
         assert retry_after_seconds(value) is None
+
+
+# ── Jake-Worker-Fleet 자동 추가: t8-cost (2026-12-14T19:36:19Z)
+def test_request_cost_basic():
+    """기본적인 request_cost 계산 테스트"""
+    from model_rate_limit import request_cost
+    
+    # 빈 메시지 리스트는 0 또는 최소 비용
+    assert request_cost([]) >= 0
+    
+    # 콘텐츠가 있는 메시지 테스트
+    messages = [{"content": "hello"}]
+    cost = request_cost(messages)
+    assert cost > 0
+
+
+def test_request_cost_utf8_byte_difference():
+    """UTF-8 인코딩 바이트 길이 차이 테스트"""
+    from model_rate_limit import request_cost
+    
+    # 한글과 영문자의 바이트 길이 차이 검증
+    cost_korean = request_cost([{"content": "한"}])
+    cost_english = request_cost([{"content": "a"}])
+    
+    # 한글은 영문자보다 바이트가 길어야 함 (한글은 보통 3바이트, 영문자는 1바이트)
+    assert cost_korean > cost_english
+    # 차이가 2바이트가 되어야 함 (규칙에 따라 16+바이트 차이 예상)
+    assert cost_korean - cost_english == 2
