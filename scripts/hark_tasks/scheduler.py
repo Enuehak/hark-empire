@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 from .memory import append_memory
 
 BOT_USERNAME = "Geminiforjake_bot"
+TELEGRAM_MESSAGE_LIMIT = 4096  # Telegram counts UTF-16 code units, not code points.
 _log = logging.getLogger(__name__)
 
 
@@ -62,6 +63,11 @@ def telegram_sender() -> Callable[[str], None]:
     return send
 
 
+def _message_units(text: str) -> int:
+    """Telegram's 4096 limit counts UTF-16 code units, so an emoji takes two."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def run_schedule(
     interval_seconds: float,
     message: Callable[[], str],
@@ -76,7 +82,11 @@ def run_schedule(
     while not stop.wait(interval_seconds):
         try:
             text = message()
-            if not isinstance(text, str) or not text.strip() or len(text) > 4096:
+            if (
+                not isinstance(text, str)
+                or not text.strip()
+                or _message_units(text) > TELEGRAM_MESSAGE_LIMIT
+            ):
                 raise ValueError("Invalid Telegram message")
             send(text)
         except Exception as exc:  # noqa: BLE001 - isolate user callbacks between ticks

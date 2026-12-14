@@ -85,8 +85,10 @@ def bg_spawn(
 
     try:
         response = reply(f"접수했습니다. 백그라운드에서 처리할게요. [{job_id}]")
-        if inspect.iscoroutine(response):
-            response.close()
+        # A coroutine, a Future or any other awaitable means the reply never arrived.
+        if inspect.isawaitable(response):
+            if inspect.iscoroutine(response):
+                response.close()
             raise TypeError("reply must deliver synchronously")
         _pool.submit(_run, job_id, work, label)
     except BaseException:
