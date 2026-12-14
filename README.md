@@ -88,3 +88,45 @@ The QA and UI jobs cache package downloads using the pinned requirements and the
 
 > **Tip**: 모든 스크립트는 `scripts/` 안에 위치하며, 테스트는 `tests/` 에, CI 설정은 `.github/ci/` 에 두어야 합니다.  
 > **주의**: 비밀 정보(`EMPIRE_PAT`, `LLM_API_KEY`)는 GitHub Secrets 에만 저장하고, 코드베이스에는 절대 포함시키지 마세요.
+
+## 릴레이 기여 규약 요약
+
+이 저장소는 GitHub Actions 기반 "부서(department)" 자동화 체계로, 모든 워크플로는 `workflow_dispatch` 수동 실행 원칙이며 `auto-coding-ui-agent.yml`만 2시간 주기 스케줄을 예외적으로 갖습니다. 컨트리뷰터는 저장소 구조를 임의로 확장하기보다, 이미 존재하는 디렉터리와 규약 안에서 변경을 설계해야 합니다.
+
+### 허용 경로와 검증 기준
+
+서버의 `governor_sync.py`는 `auto-govern` 라벨이 붙은 열린 PR만 읽고, 허용 경로인 `scripts/`, `tests/`, `docs/`, `.github/ci/`, `govern/`, `README.md` 안의 파일만 미러 저장소에 반영합니다. 반영 조건은 `matilda_gate` 판정이 100/100이어야 하며, 미달 시 즉시 `git reset --hard`로 롤백됩니다. 즉, 경로 외 파일 변경이나 게이트 미달은 결과 자체가 폐기되므로, 제출 전 게이트를 통과하는 상태를 만드는 것이 필수입니다.
+
+```bash
+# PR 제출 전 기본 점검 순서
+1) 변경 파일이 scripts/ tests/ docs/ .github/ci/ govern/ README.md 안인지 확인
+2) 스크립트 문법 검사(python -m py_compile 등) 통과 확인
+3) 테스트와 .github/ci 파이프라인 로컬 실행
+4) 라벨 auto-govern 부여 후 PR 설명에 결과 근거 기재
+```
+
+### 부서별 입력 계약
+
+각 부서는 서로 다른 입력 계약을 가지며, 잘못된 형식은 즉시 실패로 이어집니다. 아래 표에 정리된 입력 규약을 그대로 따릅니다.
+
+| 워크플로 | 대상 부서 | 입력 형식 |
+|---|---|---|
+| `dept-research.yml` | 정찰부 | 크롤할 URL 또는 검색어(DuckDuckGo HTML) |
+| `dept-qa.yml` | QA부 | URL(기본값 `https://023a228e.nip.io`), `expect: text` 태스크 줄 |
+| `dept-ui.yml` | UI부 | 저장소 URL(`#브랜치`) 또는 라이브 URL, `/path` 태스크 줄 |
+| `dept-models.yml` | 모델평가부 | 프롬프트 한 줄씩, `base_url`·`model` 입력 |
+| `dept-ops.yml` | 보안·인프라부 | URL(uptime/TLS) 또는 저장소 URL, `self` |
+
+여기서 `expect: text`, `/path`, `self` 같은 키워드는 정확히 그 표기 그대로 사용해야 하며, 임의의 셀렉터 문법이나 추가 플래그를 만들어 넣지 않습니다. `dept-models`는 모든 프롬프트와 모델을 단일 워커가 처리하므로 프롬프트 줄 구분만 정확히 지키면 됩니다.
+
+### 실행 단위와 산출물
+
+한 번의 실행은 짧은 `plan` 잡 1개와 최대 4개의 병렬 워커로 구성되고, 워커별 `timeout-minutes`는 기본 20분, 상한 60분입니다. 워커는 모델 평가용 1개만 허용되며, 각 워커는 `result.md`와 `result.json` 아티팩트(보존 7일)와 잡 요약을 남깁니다. 따라서 하나의 PR이나 커밋이 여러 부서 워커의 산출물을 담는다면, 어느 워커가 어떤 근거를 만들어냈는지 대응 관계를 명확히 밝혀야 합니다.
+
+### 비밀 정보와 발행 안전
+
+비밀 값은 `LLM_API_KEY`(모델 부서)와 `EMPIRE_PAT`(UI/-ops 부서의 비공개 저장소 클론)에만 사용되며, GitHub에는 어떤 비밀도 저장하지 않습니다. `EMPIRE_PAT`는 UI·ops 부서에서만 의미가 있으므로 다른 부서 워크플로에 참조를 남기지 않습니다. `cockroach-swarm.yml`은 4시간마다 20개 잡을 동시에 돌려 `docs/swarm-intel/`과 `govern/ops-requests/`로 집계·PR을 만들기 때문에, 이 경로에 대한 변경은 다른 작업과 충돌하기 쉬우므로 스웸 실행 시각을 고려해 제출합니다.
+
+### 자동화·거버넌 영향 범위
+
+`auto-coding-ui-agent.yml`은 2시간마다 데스크톱·모바일 Playwright UI 감사를 수행하고, 저장소 맵 기반으로 다중 파일 AI 패치를 만든 뒤 최대 2회의 수리 라운드를 거칩니다. 28개 프로브와 블라인드 이종 AI 감사를 통과한 패치와 감사 요청만 `auto-govern` 라벨 PR로 변환되며, ops-request는 `ui_polish`, `fleet_deep_check`, `stability_perf_audit`, `gate_report` 네 종류로만 큐에 들어갑니다. 이 규약을 밟은 변경을 제안할 때는 검증 통과와 라벨 부여 조건까지 함께 고려해, 거버너가 미러 반영할 수 있는 형태로 PR을 정리하는 것이 기대됩니다.
