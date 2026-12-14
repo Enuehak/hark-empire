@@ -15,11 +15,17 @@ import ops  # noqa: E402
 @pytest.mark.parametrize("days, expected", [
     (365, "ok"), (15, "ok"), (14, "warn"), (14.0, "warn"), (13, "warn"), (1, "warn"), (0, "warn"),
     (-1, "expired"), (-400, "expired"),
-    (None, "unknown"), ("14", "unknown"), (True, "unknown"), (float("nan"), "ok"),
+    (None, "unknown"), ("14", "unknown"), (True, "unknown"),
+    (float("nan"), "unknown"), (float("inf"), "unknown"), (float("-inf"), "unknown"),
 ])
 def test_tls_status_boundaries(days, expected):
-    # NaN 은 비교가 모두 False 라 'ok' 로 떨어진다 — 현재 동작을 고정한다(실제 입력은 정수 일수).
+    # nan/inf 는 만료를 판단할 수 없다. NaN 은 비교가 모두 False 라 'ok' 로 새어 나가므로 unknown 으로 고정한다.
     assert ops.tls_status(days) == expected
+
+
+def test_tls_line_reports_unjudgeable_days_as_unknown():
+    assert ops.tls_line({"tls_days_left": float("nan")}) == "- TLS: unknown (nan)"
+    assert ops.tls_line({"tls_days_left": "14"}) == "- TLS: unknown (14)"
 
 
 def test_tls_status_custom_threshold():
@@ -44,6 +50,14 @@ def test_tls_days_left_floors_partial_days():
 def test_tls_days_left_expired_is_negative():
     assert ops.tls_days_left(NOW - datetime.timedelta(hours=1), now=NOW) == -1
     assert ops.tls_status(ops.tls_days_left(NOW - datetime.timedelta(hours=1), now=NOW)) == "expired"
+
+
+def test_tls_days_left_accepts_timezone_aware_values():
+    aware = datetime.datetime(2026, 12, 30, 12, tzinfo=datetime.timezone.utc)
+    assert ops.tls_days_left(aware, now=NOW) == 15
+    aware_now = NOW.replace(tzinfo=datetime.timezone.utc)
+    assert ops.tls_days_left(aware, now=aware_now) == 15
+    assert ops.tls_days_left(aware) == ops.tls_days_left(aware.replace(tzinfo=None))
 
 
 def test_tls_days_left_without_now_uses_the_clock():
