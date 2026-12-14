@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Auto agent · live endpoint + model performance probe (27 targets).
+"""Auto agent · live endpoint + model performance probe (31 targets).
 
-Walks the manifest (default .github/ci/agent-probes.json): 12 public service endpoints of
-the jake-agent surface and 15 model/registry endpoints, and records status, latency and a
-shape check for each. Model probes send a tiny prompt (max 8 tokens) so the free tiers are
-not stressed.
+Walks the manifest (default .github/ci/agent-probes.json): 23 live service/worker/tool
+endpoints of the jake-agent (Kortix) surface and 8 model/registry endpoints, and records
+status, latency and a shape check for each. Model probes send a tiny prompt (max 8 tokens)
+so the free tiers are not stressed.
 
 Nothing here can fail the run: a red endpoint is a finding for the aggregate report.
 Results: out/probe-report.json (+ a markdown table in the job summary).
@@ -27,13 +27,13 @@ GH_MODELS = "https://models.github.ai/inference/chat/completions"
 POLLINATIONS = "https://text.pollinations.ai/openai"
 
 
-def get(url, timeout=20):
+def get(url, timeout=20, max_bytes=300000):
     req = urllib.request.Request(url, headers={"User-Agent": UA,
                                               "Accept": "application/json, text/html, */*"})
     t0 = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            body = r.read(300000).decode("utf-8", "replace")
+            body = r.read(max_bytes).decode("utf-8", "replace")
             return {"ok": True, "status": r.status, "body": body,
                     "ms": int((time.monotonic() - t0) * 1000)}
     except urllib.error.HTTPError as e:
@@ -71,7 +71,7 @@ def post_chat(url, payload, headers, timeout=60):
 def probe_http(entry):
     path = entry["path"]
     url = path if path.startswith("http") else BASE + path
-    res = get(url)
+    res = get(url, max_bytes=entry.get("max_bytes", 300000))
     expect = entry.get("expect") or ""
     shape_ok = bool(expect) and expect in res["body"]
     if entry.get("kind") == "json" and res["ok"]:
@@ -91,7 +91,9 @@ def probe_http(entry):
 def probe_model(entry):
     vendor = entry.get("vendor")
     name = entry["name"]
-    if vendor == "deerflow":
+    # "registry" rows are plain GETs on the site itself (no model call). "kortix" replaced the
+    # retired DeerFlow rows on 2026-12-15; "deerflow" stays valid for manifests that still use it.
+    if vendor in ("kortix", "deerflow"):
         res = get(BASE + entry["path"])
         return {"name": name, "kind": "registry", "url": BASE + entry["path"],
                 "status": res["status"], "ms": res["ms"],
