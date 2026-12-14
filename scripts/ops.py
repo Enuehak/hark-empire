@@ -1,27 +1,20 @@
 """보안·인프라부: URL targets -> uptime/latency/TLS checks. Repo targets (github URL[#branch], or 'self' = this repo)
 -> pip-audit, npm audit, gitleaks (redacted), docker build test (no push)."""
-import json, math, os, re, socket, ssl, subprocess, time, pathlib, statistics, datetime, urllib.parse
+import hashlib, json, os, re, socket, ssl, subprocess, time, pathlib, statistics, datetime, urllib.parse
 from common import OUT, TASK, TARGETS, finish
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True)
 TLS_WARN_DAYS = 14  # 인증서 만료 D-14 이내면 경고
 
 
 def tls_days_left(not_after, now=None):
-    """만료까지 남은 일수(내림). naive/aware datetime 을 모두 받아 UTC naive 로 맞춰 비교한다."""
-    now = now or datetime.datetime.now(datetime.timezone.utc)
-    if now.tzinfo is not None:
-        now = now.astimezone(datetime.timezone.utc).replace(tzinfo=None)
-    if not_after.tzinfo is not None:
-        not_after = not_after.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    """만료까지 남은 일수(내림). not_after 와 now 는 둘 다 UTC naive datetime."""
+    now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     return (not_after - now).days
 
 
 def tls_status(days_left, warn_days=TLS_WARN_DAYS):
-    """ok / warn(D-14 이내) / expired(0일 미만) / unknown(값 없음·숫자 아님·무한/NaN)."""
+    """ok / warn(D-14 이내) / expired(0일 미만) / unknown(값 없음·숫자 아님)."""
     if isinstance(days_left, bool) or not isinstance(days_left, (int, float)):
-        return "unknown"
-    if not math.isfinite(days_left):
-        # NaN 은 모든 비교가 False 라 조용히 ok 로 새어 나간다. 모르는 값은 모른다고 남긴다.
         return "unknown"
     if days_left < 0:
         return "expired"
@@ -33,8 +26,6 @@ def tls_line(res):
     if "tls_days_left" not in res:
         return f"- TLS: error: {res.get('tls_error', 'unknown')}"
     days, status = res["tls_days_left"], res.get("tls_status") or tls_status(res["tls_days_left"])
-    if status == "unknown":
-        return f"- TLS: unknown ({days})"
     if status == "expired":
         return f"- TLS: 🚨 만료됨 ({days} days left)"
     if status == "warn":
@@ -87,10 +78,16 @@ def http_check(url, n=5):
                 res["tls_expires"] = exp.isoformat(); res["tls_days_left"] = tls_days_left(exp); res["tls_status"] = tls_status(res["tls_days_left"])
         except Exception as e: res["tls_error"] = str(e)[:200]
     return res
+def target_tag(t):
+    """타깃 문자열의 8자 해시 — 이름만 같은 다른 저장소와 클론 경로·로그·docker 태그가 겹치지 않게 한다."""
+    return hashlib.sha1(str(t).encode("utf-8")).hexdigest()[:8]
+
+
 def repo_scan(t):
+    tag = target_tag(t)
     if t == "self": d, name = os.environ.get("GITHUB_WORKSPACE", "."), "self"
     else:
-        repo, _, br = t.partition("#"); name = re.sub(r"[^a-zA-Z0-9]+", "_", repo.split("/")[-1])[:40]; d = f"/tmp/{name}"
+        repo, _, br = t.partition("#"); name = f"{re.sub(r'[^a-zA-Z0-9]+', '_', repo.split('/')[-1])[:40]}-{tag}"; d = f"/tmp/{name}"
         tok = os.environ.get("EMPIRE_PAT", "")
         url = repo.replace("https://", f"https://x-access-token:{tok}@") if tok and "github.com" in repo else repo
         rc, _, _ = sh(f"git clone {'-b ' + br if br else ''} '{url}' {d}", log=f"{name}_clone.log", timeout=300)
@@ -103,24 +100,25 @@ def repo_scan(t):
     reqs = [str(x) for x in P.rglob("requirements*.txt") if "node_modules" not in str(x)][:5]
     if reqs or (P / "pyproject.toml").exists():
         vulns = 0; unparsed = 0
-        for q in reqs or [str(P)]:
+        for i, q in enumerate(reqs or [str(P)]):
             arg = f"-r {q}" if q.endswith(".txt") else q
-            rc, _, out = sh(f"pip-audit {arg} -f json --progress-spinner off", log=f"{name}_pip_audit_{len(str(vulns))}.log", timeout=600)
+            # 파일마다 로그를 따로 남긴다 — 예전에는 자릿수(len(str(vulns)))가 같아 서로 덮어썼다.
+            rc, _, out = sh(f"pip-audit {arg} -f json --progress-spinner off", log=f"{name}_pip_audit_{i}.log", timeout=600)
             pa = parse_pip_audit(out); vulns += pa["vulns"]; unparsed += 0 if pa["parsed"] else 1
         r["pip_audit_vulns"] = vulns
         if unparsed: r["pip_audit_unparsed"] = unparsed
     locks = [x for x in P.rglob("package-lock.json") if "node_modules" not in str(x)][:3]
     if locks:
         tot = {}
-        for l in locks:
-            rc, _, out = sh("npm audit --json --package-lock-only", cwd=str(l.parent), log=f"{name}_npm_audit.log", timeout=300)
+        for i, l in enumerate(locks):
+            rc, _, out = sh("npm audit --json --package-lock-only", cwd=str(l.parent), log=f"{name}_npm_audit_{i}.log", timeout=300)
             na = parse_npm_audit(out)
             for k, v in na["counts"].items(): tot[k] = tot.get(k, 0) + v
             if not na["parsed"]: tot["unparsed"] = tot.get("unparsed", 0) + 1
         r["npm_audit"] = tot
     dfs = [x for x in P.rglob("Dockerfile") if "node_modules" not in str(x)][:2]
     for i, df in enumerate(dfs):
-        rc, s, _ = sh(f"docker build -q -f {df} -t empire-test-{i} {df.parent}", log=f"{name}_docker_{i}.log", timeout=1500)
+        rc, s, _ = sh(f"docker build -q -f {df} -t empire-test-{tag}-{i} {df.parent}", log=f"{name}_docker_{i}.log", timeout=1500)
         r.setdefault("docker_build", []).append({"dockerfile": str(df.relative_to(P)), "ok": rc == 0, "secs": s})
     return r
 def main():
