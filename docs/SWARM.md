@@ -63,3 +63,16 @@ GITHUB_OUTPUT=/dev/stdout python scripts/swarm.py plan --lanes ""
 ```
 
 측정 예산(넘으면 경고): 로드 3,000ms · TTFB 1,000ms · FCP/LCP 2,500ms · CLS 0.10 · 대비 AA 4.5:1 · 터치 44px.
+
+## 문제 해결 (자주 막히는 곳)
+
+| 증상 | 뜻 | 확인할 것 |
+|---|---|---|
+| 집계가 "샤드 결과가 없습니다"로 끝남 | 아티팩트 경로가 비었거나 `shard-*.json` 이름이 아님 | `--artifacts` 경로와 파일명, 샤드 잡이 실제로 끝났는지 |
+| 같은 샤드가 집계에 한 번만 나옴 | 중복 샤드 id는 먼저 온 레코드만 유지(의도된 동작) | 샤드 이름이 겹치지 않는지 |
+| 손상된 샤드 JSON이 조용히 빠짐 | 파싱 실패 레코드는 건너뜀 | 해당 샤드 로그에서 쓰기 중단 여부 |
+| `failure_causes`에 other가 많음 | 실패 메시지가 timeout/network/selector 키워드에 안 걸림 | 샤드 `error` 문구를 구체적으로 (예: "timeout 30s") |
+| plan이 count=20에서 멈춤 | 무료 플랜 동시 잡 한도 상한 | `--lanes`로 필요한 샤드만 골라 실행 |
+| 빨간불인데 findings가 없음 | 측정 자체 실패 (값이 나쁜 게 아님) | 브라우저 설치·페이지 응답부터 확인 |
+
+집계 결과의 `failure_causes`는 실패한 샤드만 센다. 성공 샤드의 error 문구는 세지 않는다.
