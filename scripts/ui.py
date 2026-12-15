@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-from common import OUT, TARGETS, TASK, finish, run_command, stop_group
+from common import OUT, TARGETS, TASK, clone_url, finish, run_command, stop_group
 from playwright.sync_api import sync_playwright
 
 PATHS = [l.strip() for l in TASK.splitlines() if l.strip().startswith("/")] or ["/"]
@@ -81,7 +81,7 @@ for t in TARGETS:
         md += [f"## {t} (live URL)"] + [page_summary(x) for x in r] + ([f"- ERROR: {err}"] if err else []) + [""]; continue
     repo, _, branch = t.partition("#"); name = clone_dir(t); d = f"/tmp/{name}"; steps = {}; err = ""
     tok = os.environ.get("EMPIRE_PAT", "")
-    url = repo.replace("https://", f"https://x-access-token:{tok}@") if tok and "github.com" in repo else repo
+    url = clone_url(repo, tok)
     rc, s, _ = sh(f"git clone --depth 1 {'-b ' + shlex.quote(branch) if branch else ''} {shlex.quote(url)} {d}", log=f"{name}_clone.log", timeout=300); steps["clone"] = (rc, s)
     if rc == 0:
         pkg = pathlib.Path(d, "package.json")

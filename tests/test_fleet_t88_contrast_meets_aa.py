@@ -1,5 +1,5 @@
-import pytest
 import agent_ui
+import pytest
 
 
 def test_contrast_meets_aa_boundary_exact():

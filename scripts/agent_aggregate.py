@@ -686,7 +686,7 @@ def slowest_records(records, limit=3):
             continue
         if isinstance(ms, bool) or not isinstance(ms, (int, float)):
             continue
-        if ms != ms or ms in (float("inf"), float("-inf")):
+        if ms != ms or ms in (float("inf"), float("-inf")):  # noqa: PLR0124
             continue  # NaN/inf would poison the slowest-first ordering
         rows.append({"name": name, "ms": ms})
     rows.sort(key=lambda r: (-r["ms"], r["name"]))
@@ -725,7 +725,7 @@ def capped_lines(items, cap=8):
     return lines
 
 
-def dominant_failure_cause(records):
+def dominant_failure_cause(records):  # noqa: F811
     """Most common shard failure cause as ``(cause, count, share)``.
 
     Pure and total: returns ``None`` when there are no failures (including
@@ -899,7 +899,7 @@ def median_shard_latency_ms(records):
             value = rec.get(key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
-            if value < 0 or value != value or value == float("inf"):
+            if value < 0 or value != value or value == float("inf"):  # noqa: PLR0124
                 continue
             try:
                 values.append(float(value))

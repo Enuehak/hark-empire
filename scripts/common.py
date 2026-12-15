@@ -45,6 +45,21 @@ def stop_group(proc, wait=10):
         pass
 
 
+def clone_url(repo, token):
+    """Put the token only in an https URL whose host really is github.com.
+
+    A substring test also matched https://evil.example/github.com/x and handed it the token.
+    """
+    try:
+        parts = urlsplit(repo)
+        host, has_login = parts.hostname, bool(parts.username or parts.password)
+    except (TypeError, ValueError, AttributeError):
+        return repo
+    if not token or parts.scheme != "https" or has_login or host not in ("github.com", "www.github.com"):
+        return repo
+    return repo.replace("https://", f"https://x-access-token:{token}@", 1)
+
+
 def run_command(cmd, cwd=None, timeout=900, env=None):
     """Run cmd and return (rc, stdout + stderr) with credentials redacted.
 
@@ -71,5 +86,8 @@ def finish(dept, title, md_lines, data):
     (OUT / "result.json").write_text(json.dumps({"department": dept, "worker": WORKER, "task": TASK, "targets": TARGETS, "results": data}, indent=2, ensure_ascii=False, default=str))
     s = os.environ.get("GITHUB_STEP_SUMMARY")
     if s:
-        with open(s, "a") as f: f.write(md[:60000])
+        try:
+            with open(s, "a") as f: f.write(md[:60000])
+        except OSError as exc:  # result.md/result.json are already written; keep the exit code honest
+            print(f"[warn] job summary not written: {type(exc).__name__}")
     print(md[:4000])

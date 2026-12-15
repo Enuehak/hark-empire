@@ -93,7 +93,7 @@ def test_open_ops_pr_success_caps_body_deductions_at_eight(tmp_path, monkeypatch
     assert payload["median"] == 88 and payload["actions"] == [{"kind": "polish"}]
     body = (tmp_path / "out" / "ops-pr-body.md").read_text(encoding="utf-8")
     assert "항목7" in body and "항목8" not in body
-    pr_cmd = [c for c in calls if c[:3] == ["gh", "pr", "create"]][0]
+    pr_cmd = [c for c in calls if c[:3] == ["gh", "pr", "create"]][0]  # noqa: RUF015
     assert pr_cmd[pr_cmd.index("--label") + 1] == agg.LABEL
     assert pr_cmd[pr_cmd.index("--head") + 1] == res["branch"]
 
@@ -107,7 +107,7 @@ def test_open_ops_pr_label_and_pr_failure_omits_label_flag(tmp_path, monkeypatch
     assert res["ok"] is False
     assert res["url"] == ""
     assert res["labelled"] is False
-    pr_cmd = [c for c in calls if c[:3] == ["gh", "pr", "create"]][0]
+    pr_cmd = [c for c in calls if c[:3] == ["gh", "pr", "create"]][0]  # noqa: RUF015
     assert "--label" not in pr_cmd
 
 
