@@ -97,3 +97,75 @@ GITHUB_OUTPUT=/dev/stdout python scripts/swarm.py plan --lanes ""
 | secrets | 비밀값 의심 패턴 (값은 마스킹) |
 | intel | 공개 트렌드 수집 |
 | probe | 엔드포인트 응답 확인 |
+
+## 로컬에서 순서대로 쓰기 (보강)
+
+`scripts/swarm.py`의 하위 명령은 `plan`·`shard`·`aggregate` 세 가지뿐이다.
+로컬 확인은 보통 아래 순서로 한다.
+
+1. **계획 확인** — 어떤 샤드가 잡히는지 먼저 본다. `plan`은 결과를
+   `GITHUB_OUTPUT` 환경변수가 가리키는 파일에 쓰므로, 로컬에서는 그 변수를
+   꼭 지정해야 한다(안 주면 파일 열기에서 실패한다).
+
+   ```bash
+   GITHUB_OUTPUT=/dev/stdout python scripts/swarm.py plan --lanes ""
+   GITHUB_OUTPUT=/dev/stdout python scripts/swarm.py plan --lanes "ui-mobile,probe"
+   ```
+
+   `--lanes` 매칭 규칙: 쉼표·공백으로 나눈 각 토큰이 샤드 이름에
+   부분 문자열로 들어가거나(대소문자 무시) 샤드 종류(`kind`)와 정확히
+   같으면 잡힌다. 그래서 `ui-mobile`은 모바일 UI 샤드 4개가, `probe`는
+   종류가 `probe`인 샤드가 잡힌다. 잡힌 샤드가 20개를 넘으면 앞에서
+   20개까지만 남기고, 하나도 안 잡히면 종료 코드 1로 끝난다.
+   샤드 정의 파일은 `--matrix`로 바꿀 수 있고 기본값은
+   `.github/ci/swarm-matrix.json`이다. 각 항목에 `shard`·`kind` 문자열이
+   없거나 모르는 `kind`가 있으면 계획 단계에서 1로 끝난다.
+
+2. **샤드 하나 실행** — `--shard`(이름)와 `--kind`(종류)가 필수다.
+   `--kind`로 고를 수 있는 값은 `contrast`·`hscroll`·`intel`·`probe`·
+   `pytest`·`ruff`·`secrets`·`touch`·`ttfb`·`ui`·`vitals` 11가지다.
+
+   ```bash
+   python scripts/swarm.py shard --shard ui-mobile-mc --kind ui --page /mc/ --viewport mobile
+   python scripts/swarm.py shard --shard intel-ai-trends --kind intel --topic ai
+   ```
+
+   - `--page` 기본값은 `/`, `--viewport` 기본값은 `desktop`이며
+     `desktop`·`mobile`·`both` 중 하나다. 다만 `ui`·`hscroll` 종류에
+     `both`를 주면 코드가 `desktop`으로 바꿔 실행한다. `contrast`·
+     `touch`·`vitals`는 `--viewport` 값을 쓰지 않고 정해진 뷰포트로 잰다.
+   - `--topic`은 `intel` 종류에서만 쓰이며 `ai`(기본값)·`ui` 둘뿐이다.
+   - 끝나면 출력 폴더(기본 `out/`)에 `shard-<이름>.json`과
+     `shard-<이름>.md`가 생기고, 같은 내용이 표준 출력에도 찍힌다.
+   - 종료 코드: 측정을 마쳤으면 값이 나빠도 0, 측정 자체를 못 했으면
+     (`ok`가 거짓) 1이다. 나쁜 값은 종료 코드가 아니라 결과 파일의
+     `findings`에 남는다.
+
+3. **집계** — 샤드 결과들을 한 장으로 모은다.
+
+   ```bash
+   python scripts/swarm.py aggregate --artifacts artifacts --publish false
+   ```
+
+   - `--artifacts` 기본값은 `artifacts`이며, 그 아래를 재귀 탐색해
+     `shard-*.json`을 모은다. 여기에 출력 폴더(`out/`)의
+     `shard-*.json`도 함께 읽으므로, 로컬에서 방금 돌린 샤드 결과도
+     아티팩트 폴더로 옮기지 않아도 집계에 들어간다.
+   - `--publish` 기본값은 환경변수 `PUBLISH`(없으면 `true`)다.
+     `false`·`0`·`no`·빈 문자열 중 하나면 PR을 올리지 않고 측정·집계만
+     한다. 로컬 확인에서는 `--publish false`를 붙이는 쪽이 안전하다.
+   - 결과는 출력 폴더의 `swarm-report.md`·`swarm-summary.json`에 남는다.
+
+### 환경변수
+
+| 변수 | 기본값 | 뜻 |
+|---|---|---|
+| `SITE_BASE` | `https://jakebot.v6.army` | 측정 대상 주소. 다른 배포를 재려면 여기를 바꾼다 |
+| `OUT_DIR` | `out` | 샤드·집계 결과 파일을 쓰는 폴더 |
+| `REPO_ROOT` | 스크립트 상위 폴더 | 인텔·개선 큐 문서를 쓰는 저장소 루트 |
+| `PUBLISH` | `true` | `aggregate --publish`를 안 줬을 때의 기본값 |
+| `PR_LABEL` | `auto-govern` | 집계 PR에 붙일 라벨 |
+| `GITHUB_TOKEN` / `GH_TOKEN` | 없음 | `intel` 샤드의 GitHub 검색용. 없어도 익명으로 시도하고, 토큰이 거부되면 익명으로 한 번 더 시도한다 |
+| `GITHUB_OUTPUT` | 없음 | `plan` 결과를 쓸 파일. 로컬에서는 직접 지정해야 한다 |
+
+비밀값은 환경변수로만 넘기고 문서·로그·결과 파일에 값을 적지 않는다.
