@@ -424,3 +424,89 @@ def test_security_audit_summary_tolerates_malformed_input():
         ["junk", {"gitleaks_findings": True, "pip_audit_vulns": -5, "npm_audit": "x"}])
     assert summary["scans"] == 1 and summary["findings_total"] == 0
     assert summary["status"] == "unknown"
+
+
+# ───────────────── 경계 추가 (w13 사이클3) ─────────────────
+def test_security_audit_summary_tuple_input_and_non_string_npm_severity():
+    # tuple 입력도 list 와 같이 받고, npm 심각도 키가 문자열이 아니면 str 로 바꿔 합산한다
+    scans = ({"gitleaks_findings": 0, "npm_audit": {1: 2, "high": True}},)
+    summary = ops.security_audit_summary(scans)
+    assert summary["scans"] == 1
+    assert summary["npm_audit"] == {"1": 2}  # bool 건수는 세지 않는다
+    assert summary["findings_total"] == 2 and summary["status"] == "attention"
+
+
+def test_security_audit_summary_docker_failure_only_on_exact_false():
+    # ok 가 0/None/누락이면 실패로 세지 않고, 정확히 False 일 때만 센다
+    scans = [{"gitleaks_findings": 0,
+              "docker_build": [{"ok": 0}, {"ok": None}, {}, "junk", {"ok": False}]}]
+    summary = ops.security_audit_summary(scans)
+    assert summary["docker_failures"] == 1
+    assert summary["status"] == "attention"  # 발견 0건이어도 docker 실패면 attention
+
+
+def test_security_audit_summary_falsy_error_is_not_an_error_but_stays_unknown():
+    # error 가 빈 문자열/0 이면 오류로 세지 않지만, gitleaks 불명은 unknown 으로 남는다
+    summary = ops.security_audit_summary([{"error": ""}, {"error": 0, "gitleaks_findings": 0}])
+    assert summary["errors"] == 0 and summary["scans"] == 2
+    assert summary["unknown"] == 1 and summary["status"] == "unknown"
+    # bool unparsed 건수는 세지 않는다
+    bool_unparsed = ops.security_audit_summary(
+        [{"gitleaks_findings": 0, "pip_audit_unparsed": True}])
+    assert bool_unparsed["unknown"] == 0 and bool_unparsed["status"] == "clean"
+
+
+def test_security_audit_summary_findings_override_unknown_and_input_unchanged():
+    scans = [{"gitleaks_findings": None, "pip_audit_vulns": 1, "npm_audit": {"unparsed": 1}}]
+    snapshot = json.loads(json.dumps(scans))
+    summary = ops.security_audit_summary(scans)
+    assert summary["status"] == "attention"  # 불명이 있어도 발견이 있으면 attention 우선
+    assert summary["findings_total"] == 1 and summary["unknown"] == 2
+    assert scans == snapshot  # 입력 변경 없음
+
+
+def test_tls_days_left_converts_non_utc_offset_before_flooring():
+    # KST(+09) 12-30 12:00 = UTC 03:00 → 12-15 12:00 UTC 기준 14일 15시간 → 내림 14
+    kst = datetime.timezone(datetime.timedelta(hours=9))
+    not_after = datetime.datetime(2026, 12, 30, 12, 0, tzinfo=kst)
+    assert ops.tls_days_left(not_after, now=NOW) == 14
+    assert ops.tls_status(ops.tls_days_left(not_after, now=NOW)) == "warn"
+
+def test_http_health_summary_ok_when_all_up():
+    summary = ops.http_health_summary([
+        {"url": "https://a.example", "up": 5, "n": 5, "total_ms_median": 120, "tls_days_left": 90},
+        {"url": "https://b.example", "up": 3, "n": 3, "total_ms_median": 450, "tls_days_left": 30},
+    ])
+    assert summary["status"] == "ok" and summary["availability_pct"] == 100.0
+    assert summary["targets"] == 2 and summary["samples"] == 8 and summary["up"] == 8
+    assert summary["down_targets"] == [] and summary["tls_warn"] == 0
+    assert summary["slowest"] == {"url": "https://b.example", "total_ms_median": 450}
+
+
+def test_http_health_summary_attention_for_partial_down_and_tls_warn():
+    summary = ops.http_health_summary([
+        {"url": "https://a.example", "up": 0, "n": 5, "tls_days_left": 3},
+        {"url": "https://b.example", "up": 4, "n": 5, "total_ms_median": 200},
+    ])
+    assert summary["status"] == "attention"
+    assert summary["availability_pct"] == 40.0
+    assert summary["down_targets"] == ["https://a.example"]
+    assert summary["tls_warn"] == 1 and summary["tls_expired"] == 0
+
+
+def test_http_health_summary_down_and_expired_tls():
+    summary = ops.http_health_summary([
+        {"url": "https://a.example", "up": 0, "n": 2, "tls_status": "expired"}])
+    assert summary["status"] == "down" and summary["availability_pct"] == 0.0
+    assert summary["tls_expired"] == 1 and summary["slowest"] is None
+
+
+def test_http_health_summary_unknown_and_malformed_input_not_hidden():
+    assert ops.http_health_summary(None)["status"] == "unknown"
+    assert ops.http_health_summary([])["availability_pct"] is None
+    summary = ops.http_health_summary(
+        ["junk", {"url": "x", "up": True, "n": -1, "total_ms_median": float("inf")}])
+    assert summary["targets"] == 1 and summary["samples"] == 0
+    assert summary["status"] == "unknown" and summary["slowest"] is None
+    # up 이 n 을 넘으면 n 으로 잘라 100% 초과를 막는다
+    assert ops.http_health_summary([{"up": 9, "n": 5}])["availability_pct"] == 100.0

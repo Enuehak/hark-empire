@@ -207,3 +207,47 @@ def security_audit_summary(scans):
             "npm_audit": npm_totals, "npm_audit_vulns": npm_vulns,
             "docker_failures": docker_failures, "findings_total": findings,
             "unknown": unknown}
+
+def http_health_summary(results):
+    """http_check 결과 목록 → 가용성 요약 dict(순수 함수, 입력 변경 없음).
+
+    샘플 수(n) 대비 성공(up) 비율, 전부 실패한 타깃, 가장 느린 중앙값,
+    TLS 경고/만료 건수를 모은다. 잘못된 타입·범위 밖 값은 세지 않고,
+    샘플이 하나도 없으면 availability_pct=None, status="unknown"으로
+    드러내 100% 정상으로 숨기지 않는다.
+    """
+    def _count(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+    def _number(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return value if value == value and abs(value) != float("inf") else None
+
+    rows = [r for r in results if isinstance(r, dict)] if isinstance(results, (list, tuple)) else []
+    samples = up = tls_warn = tls_expired = 0
+    down_targets, slowest = [], None
+    for row in rows:
+        n, row_up = _count(row.get("n")), min(_count(row.get("up")), _count(row.get("n")))
+        samples += n
+        up += row_up
+        if n and row_up == 0:
+            down_targets.append(str(row.get("url", "")))
+        median = _number(row.get("total_ms_median"))
+        if median is not None and (slowest is None or median > slowest["total_ms_median"]):
+            slowest = {"url": str(row.get("url", "")), "total_ms_median": median}
+        status = row.get("tls_status") or tls_status(row.get("tls_days_left"))
+        tls_warn += status == "warn"
+        tls_expired += status == "expired"
+    if not samples:
+        status = "unknown"
+    elif up == 0:
+        status = "down"
+    elif down_targets or up < samples or tls_warn or tls_expired:
+        status = "attention"
+    else:
+        status = "ok"
+    return {"status": status, "targets": len(rows), "samples": samples, "up": up,
+            "availability_pct": round(up / samples * 100, 1) if samples else None,
+            "down_targets": down_targets, "slowest": slowest,
+            "tls_warn": tls_warn, "tls_expired": tls_expired}
