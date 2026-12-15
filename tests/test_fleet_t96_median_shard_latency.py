@@ -75,3 +75,8 @@ def test_generator_input_and_no_mutation():
         iter(records)) == 20.0
     assert agent_aggregate.median_shard_latency_ms(records) == 20.0
     assert records == snapshot
+
+
+def test_even_median_stays_finite_when_middle_values_would_overflow_on_addition():
+    assert agent_aggregate.median_shard_latency_ms(
+        [{"ms": 1.4e308}, {"ms": 1.6e308}]) == 1.5e308
