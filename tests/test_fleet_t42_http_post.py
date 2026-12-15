@@ -117,3 +117,44 @@ def test_long_error_messages_are_truncated_to_120_chars(monkeypatch):
     res = agent_audit.http_post("https://x.test", {}, {}, attempts=1)
     assert res["ok"] is False
     assert res["error"] == "OSError: " + "x" * 120
+
+
+def test_non_string_header_keys_are_dropped_not_raised(monkeypatch):
+    # int·None·bytes 키는 urllib Request 가 capitalize() 에서 AttributeError 로
+    # 죽는다. 그런 항목만 버리고 유효한 헤더와 기본값은 그대로 나가야 한다.
+    calls, _ = _capture(monkeypatch, [_Resp()])
+    res = agent_audit.http_post(
+        "https://x.test", {},
+        {42: "x", None: "y", b"X-Bytes": "z", "": "empty", "X-Good": "1"})
+    assert res["ok"] is True
+    sent = {k.lower(): v for k, v in calls[0][0].header_items()}
+    assert sent["x-good"] == "1"
+    assert sent["content-type"] == "application/json"
+    assert sent["user-agent"] == agent_audit.UA
+    assert set(sent) == {"content-type", "user-agent", "x-good"}
+
+
+def test_crlf_in_header_key_or_value_is_dropped(monkeypatch):
+    # CR/LF 가 든 키·값은 헤더 인젝션이다. 해당 항목만 버리고 나머지는 살린다.
+    calls, _ = _capture(monkeypatch, [_Resp()])
+    res = agent_audit.http_post(
+        "https://x.test", {},
+        {"X-Bad\nInjected": "1", "X-Also-Bad": "v\r\nInjected: y",
+         "X:Colon": "1", "X-Good": "ok"})
+    assert res["ok"] is True
+    sent = {k.lower(): v for k, v in calls[0][0].header_items()}
+    assert sent["x-good"] == "ok"
+    assert set(sent) == {"content-type", "user-agent", "x-good"}
+
+
+def test_header_values_are_coerced_or_dropped(monkeypatch):
+    # 숫자 값은 문자열로 맞춰 보내고, None·bytes·컨테이너 값은 버린다.
+    calls, _ = _capture(monkeypatch, [_Resp()])
+    res = agent_audit.http_post(
+        "https://x.test", {},
+        {"X-Num": 42, "X-Float": 1.5, "X-None": None,
+         "X-Bytes": b"raw", "X-List": ["a"], "X-Dict": {"a": 1}})
+    assert res["ok"] is True
+    sent = {k.lower(): v for k, v in calls[0][0].header_items()}
+    assert sent["x-num"] == "42" and sent["x-float"] == "1.5"
+    assert set(sent) == {"content-type", "user-agent", "x-num", "x-float"}
