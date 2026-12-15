@@ -76,3 +76,10 @@ GITHUB_OUTPUT=/dev/stdout python scripts/swarm.py plan --lanes ""
 | 빨간불인데 findings가 없음 | 측정 자체 실패 (값이 나쁜 게 아님) | 브라우저 설치·페이지 응답부터 확인 |
 
 집계 결과의 `failure_causes`는 실패한 샤드만 센다. 성공 샤드의 error 문구는 세지 않는다.
+
+## 집계 리포트 읽는 법
+
+- `샤드 N/M 측정 완료`: M개 중 N개가 측정까지 끝났다. 나머지는 빨간불(측정 실패)이다.
+- `failure_causes`: 실패 샤드 원인 집계. `other`가 많으면 샤드 error 문구를 구체적으로 적는다.
+- 오류/경고 목록은 findings 기준이다. 측정은 됐지만 값이 나쁜 경우 여기에 남는다.
+- 개선 큐로 보낸 항목은 `govern/ops-requests/` PR로 이어진다. 비밀값 관련 findings는 자동 큐에 넣지 않는다.
