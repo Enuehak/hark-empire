@@ -592,3 +592,71 @@ def contrast_ratio_verdict(foreground, background, large_text=False):
             "aa_threshold": aa_need, "aaa_threshold": aaa_need,
             "aa": ratio >= aa_need, "aaa": ratio >= aaa_need,
             "ok": ratio >= aa_need}
+
+
+def accessible_name_coverage_verdict(elements):
+    """Pure verdict for accessible names of interactive UI elements.
+
+    ``elements`` is an iterable of mappings (or plain name strings). For a
+    mapping the accessible name is the first non-blank value among
+    ``aria-label``/``aria_label``, ``aria-labelledby``/
+    ``aria_labelledby``, ``text``/``text_content``/``inner_text``,
+    ``alt``, ``title`` and ``value``; ``placeholder`` alone deliberately
+    does not count, since it disappears once the field has input and is
+    not a reliable accessible name. Whitespace is collapsed. Returns
+    ``{"count", "named", "missing", "missing_count", "coverage",
+    "duplicate_names", "invalid", "ok"}`` where ``missing`` holds the
+    indices without a name, ``coverage`` is ``named / count`` (``0.0``
+    when empty), ``duplicate_names`` lists case-insensitively repeated
+    names, and ``ok`` means at least one element and none missing.
+
+    Example:
+        >>> accessible_name_coverage_verdict(
+        ...     [{"aria-label": "Send"}, {"text": "  Cancel "}])["ok"]
+        True
+        >>> accessible_name_coverage_verdict(
+        ...     [{"placeholder": "Search"}, {"alt": ""}])["missing"]
+        [0, 1]
+    """
+    keys = ("aria-label", "aria_label", "aria-labelledby",
+            "aria_labelledby", "text", "text_content", "inner_text",
+            "alt", "title", "value")
+    if elements is None or isinstance(elements, (str, bytes, dict)):
+        return {"count": 0, "named": 0, "missing": [], "missing_count": 0,
+                "coverage": 0.0, "duplicate_names": [], "invalid": 1,
+                "ok": False}
+    try:
+        items = list(elements)
+    except TypeError:
+        return {"count": 0, "named": 0, "missing": [], "missing_count": 0,
+                "coverage": 0.0, "duplicate_names": [], "invalid": 1,
+                "ok": False}
+    names, missing, invalid = [], [], 0
+    for index, item in enumerate(items):
+        name = ""
+        if isinstance(item, str):
+            name = " ".join(item.split())
+        elif isinstance(item, dict):
+            for key in keys:
+                value = item.get(key)
+                if isinstance(value, str) and value.split():
+                    name = " ".join(value.split())
+                    break
+        else:
+            invalid += 1
+        if name:
+            names.append(name)
+        else:
+            missing.append(index)
+    seen, duplicates = {}, []
+    for name in names:
+        folded = name.casefold()
+        if folded in seen and seen[folded] not in duplicates:
+            duplicates.append(seen[folded])
+        seen.setdefault(folded, name)
+    count = len(items)
+    return {"count": count, "named": len(names), "missing": missing,
+            "missing_count": len(missing),
+            "coverage": round(len(names) / count, 4) if count else 0.0,
+            "duplicate_names": duplicates, "invalid": invalid,
+            "ok": bool(count) and not missing and invalid == 0}
