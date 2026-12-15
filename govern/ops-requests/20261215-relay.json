@@ -1,0 +1,33 @@
+{
+ "version": 1,
+ "source": "relay-audit-followup",
+ "generated": "2026-12-15",
+ "actions": [
+  {
+   "kind": "fleet_deep_check",
+   "title": "[감사] TLS 만료 D-14 경고 실측 확인",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "prompt": "scripts/ops.py가 TLS 만료 D-14 이내 경고를 출력하는지 실측하고, 없으면 tls_days_left 기반 경고를 추가한 뒤 tests/test_ops.py 경계 케이스(D-14/D-15/만료)로 고정하세요. 비밀값 금지, allowed_paths 준수.",
+   "items": [
+    {
+     "item": "TLS D-14 경고 미확인",
+     "detail": "2026-12-15 릴레이 사이클에서 로컬 코드에 경고 출력 없음 확인, 상위 브랜치 존재 여부 미검증"
+    }
+   ]
+  },
+  {
+   "kind": "gate_report",
+   "title": "[감사] npm audit unparsed 분리",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "prompt": "pip_audit_summary와 같은 방식으로 npm audit 파싱 실패를 unparsed 카운트로 분리해 리포트에 노출하세요. 깨진 감사가 취약점 0으로 읽히면 안 됩니다.",
+   "items": [
+    {
+     "item": "npm audit 파싱 실패 은폐 가능",
+     "detail": "repo_scan의 npm audit 블록이 except로 조용히 건너뜀"
+    }
+   ]
+  }
+ ]
+}
