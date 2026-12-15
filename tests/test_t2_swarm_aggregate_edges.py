@@ -20,9 +20,8 @@ import types
 import urllib.error
 from pathlib import Path
 
-import pytest
-
 import agent_aggregate as agg
+import pytest
 import swarm
 
 

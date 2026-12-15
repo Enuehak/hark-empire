@@ -1,5 +1,5 @@
-import pytest
 import models
+
 
 def test_기본_쉼표_분리():
     """쉼표로 구분된 모델 목록을 순서대로 반환한다."""

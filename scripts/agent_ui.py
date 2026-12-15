@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Auto agent · live UI + function audit (read-only).
 
 Loads every public page of the jake-agent surface in a real Chromium and measures what
@@ -10,12 +9,13 @@ The exit code stays 0 even when a page is red: the coding half of the run still 
 happen, so the caller reads out/ui-report.json for "score" / "passed" / "issues".
 
 Env:
-  SITE_BASE      site root (default https://023a228e.nip.io)
+  SITE_BASE      site root (default https://jakebot.v6.army)
   UI_VIEWPORTS   desktop | mobile | both (default both)
   UI_PAGES       optional pages, one "label|/path" per line (default home/chat/workers/mc)
   OUT_DIR        output directory (default out)
 """
 import json
+import math
 import os
 import re
 import time
@@ -27,7 +27,7 @@ OUT = Path(os.environ.get("OUT_DIR", "out"))
 OUT.mkdir(parents=True, exist_ok=True)
 SCREENS = OUT / "screens"
 SCREENS.mkdir(parents=True, exist_ok=True)
-BASE = (os.environ.get("SITE_BASE") or "https://023a228e.nip.io").rstrip("/")
+BASE = (os.environ.get("SITE_BASE") or "https://jakebot.v6.army").rstrip("/")
 UA = "hark-auto-agent/1.0 (+github actions)"
 DESKTOP = {"width": 1440, "height": 900}
 MOBILE = {"width": 390, "height": 844}
@@ -36,8 +36,10 @@ MOBILE_UA = (
     "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 )
 DEFAULT_PAGES = [("home", "/"), ("chat", "/workspace/chats/new"),
-                 ("workers", "/models/workers"), ("mc", "/mc/")]
-MARKERS = {"home": "DeerFlow", "chat": "DeerFlow", "workers": "Worker", "mc": "LIVE"}
+                 ("workers", "/models/workers"), ("mc", "/mc/"),
+                 ("relay", "/relay"), ("handoff", "/relay/handoff")]
+MARKERS = {"home": "Kortix", "chat": "Kortix", "workers": "Worker", "mc": "LIVE",
+           "relay": "릴레이", "handoff": "인수인계"}
 
 CHECKS = []
 
@@ -63,7 +65,7 @@ def summarize_checks(checks):
             points = float(entry.get("points", 0))
         except (TypeError, ValueError):
             points = 0.0
-        if points != points or points in (float("inf"), float("-inf")) or points < 0:
+        if not math.isfinite(points) or points < 0:
             points = 0.0
         possible += points
         if entry.get("ok"):
@@ -244,6 +246,7 @@ def measure(browser, label, path, viewport, tag, mobile=False):
         resp = page.goto(url, wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(2200 if not mobile else 2500)
         info["status"] = resp.status if resp else 0
+        info["auth_required"] = label in ("chat", "home") and page.url.split("?")[0] == BASE + "/auth"
         info["load_ms"] = int((time.monotonic() - t0) * 1000)
         info["title"] = page.title()
         info["overflow"] = page.evaluate(OVERFLOW)
@@ -251,7 +254,7 @@ def measure(browser, label, path, viewport, tag, mobile=False):
         shot = SCREENS / f"{slug(label)}-{tag}.png"
         page.screenshot(path=str(shot))
         info["shot"] = shot.name
-        if label == "chat":
+        if label == "chat" and not info["auth_required"]:
             # open one real thread when the home screen lists them, so bubbles and the
             # composer are actually rendered while we measure
             try:
@@ -277,6 +280,7 @@ def measure(browser, label, path, viewport, tag, mobile=False):
 
 
 def main():
+    CHECKS.clear()
     t_start = time.monotonic()
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     results, issues = [], []
@@ -286,6 +290,8 @@ def main():
     for label, path in wanted:
         r = http(path)
         marker = MARKERS.get(label, "")
+        if label in ("home", "chat") and "DeerFlow" in r["body"] and marker not in r["body"]:
+            marker = "DeerFlow"
         ok = r["status"] == 200 and (not marker or marker in r["body"])
         results.append({"label": label, "path": path,
                         "http": {"status": r["status"], "ms": r["ms"], "marker": marker,
@@ -343,7 +349,9 @@ def main():
                             issues.append(f"{path} ({tag}): {len(small)} target(s) below 44px: {small[:5]}")
                         if overlaps:
                             issues.append(f"{path} ({tag}): {len(overlaps)} actionable overlap(s): {overlaps[:5]}")
-                        if label == "chat":
+                        if label == "chat" and info.get("auth_required"):
+                            issues.append(f"chat ({tag}): authentication required to verify the composer")
+                        elif label == "chat":
                             dock = info.get("dock") or {}
                             areas = [dock.get(k) or 0 for k in
                                      ("header", "steer", "form", "actions", "steerform")]
@@ -397,8 +405,8 @@ def main():
     }
     (OUT / "ui-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
 
-    lines = [f"### UI 자동 점검 ({'/'.join(v[0] for v in views)})"
-             f" — {score}/100 ({'통과' if report['passed'] else '개선 필요'})", "",
+    lines = [(f"### UI 자동 점검 ({'/'.join(v[0] for v in views)})"
+             f" — {score}/100 ({'통과' if report['passed'] else '개선 필요'})"), "",
              f"- 대상: {', '.join(p for _, p in wanted)}",
              f"- 실패 항목: {summary['failed']}/{summary['total']}",
              f"- 스크린샷: {len(shots)}장 (artifact)",
@@ -444,7 +452,7 @@ def rect_overlap_touch_verdict(a, b, min_touch=44):
             bottom = float(rect["bottom"]) if "bottom" in rect else y + float(rect["height"])
         except (TypeError, ValueError, KeyError):
             return None
-        if any(v != v or v in (float("inf"), float("-inf")) for v in (x, y, right, bottom)):
+        if not all(math.isfinite(v) for v in (x, y, right, bottom)):
             return None
         return x, y, right, bottom
 
@@ -452,7 +460,7 @@ def rect_overlap_touch_verdict(a, b, min_touch=44):
         need = float(min_touch)
     except (TypeError, ValueError):
         need = 44.0
-    if need != need or need in (float("inf"), float("-inf")) or need < 0:
+    if not math.isfinite(need) or need < 0:
         need = 44.0
     ra, rb = norm(a), norm(b)
     width = height = 0.0

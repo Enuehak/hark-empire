@@ -1,5 +1,5 @@
-import pytest
 import agent_probe
+
 
 def test_probe_model_kortix_registry(monkeypatch):
     """kortix vendor는 registry 경로에 대해 GET 요청을 수행한다."""

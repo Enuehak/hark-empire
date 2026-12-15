@@ -3,12 +3,13 @@ import datetime
 import json
 import os
 import tempfile
+from types import SimpleNamespace
 
 import pytest
 
 os.environ.setdefault("OUT_DIR", tempfile.mkdtemp())
 
-import ops  # noqa: E402
+import ops
 
 
 # ───────────────── tls_status ─────────────────
@@ -46,8 +47,16 @@ def test_tls_days_left_expired_is_negative():
     assert ops.tls_status(ops.tls_days_left(NOW - datetime.timedelta(hours=1), now=NOW)) == "expired"
 
 
+def test_tls_days_left_accepts_timezone_aware_values():
+    aware = datetime.datetime(2026, 12, 30, 12, tzinfo=ops.UTC)
+    assert ops.tls_days_left(aware, now=NOW) == 15
+    aware_now = NOW.replace(tzinfo=ops.UTC)
+    assert ops.tls_days_left(aware, now=aware_now) == 15
+    assert ops.tls_days_left(aware) == ops.tls_days_left(aware.replace(tzinfo=None))
+
+
 def test_tls_days_left_without_now_uses_the_clock():
-    soon = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(days=10, hours=1)
+    soon = datetime.datetime.now(ops.UTC).replace(tzinfo=None) + datetime.timedelta(days=10, hours=1)
     assert ops.tls_days_left(soon) == 10
 
 
@@ -160,6 +169,36 @@ def test_main_uses_self_scan_for_repo_targets(monkeypatch, captured):
     monkeypatch.setattr(ops, "repo_scan", lambda t: {"target": t, "pip_audit_vulns": 0})
     assert run_main(monkeypatch, [], lambda url: pytest.fail("not an http target")) == 0
     assert "## Repo scan: self" in captured["md"]
+
+
+def test_same_repo_names_get_distinct_paths_logs_and_tags(tmp_path, monkeypatch):
+    paths, logs, tags = [], [], []
+    monkeypatch.delenv("EMPIRE_PAT", raising=False)
+    monkeypatch.setattr(ops, "LOGS", tmp_path)
+    original_path = ops.pathlib.Path
+    roots = {}
+
+    def fake_shell(command, *, log, **kwargs):
+        logs.append(log)
+        if command.startswith("git clone"):
+            path = command.split()[-1]
+            paths.append(path)
+            root = tmp_path / str(len(paths))
+            root.mkdir()
+            roots[path] = root
+            for filename in ("requirements.txt", "requirements_dev.txt", "Dockerfile"):
+                (root / filename).touch()
+        if command.startswith("docker build"):
+            tags.append(command.split(" -t ")[1].split()[0])
+        return 0, 0, "{}"
+
+    monkeypatch.setattr(ops, "sh", fake_shell)
+    monkeypatch.setattr(ops, "pathlib", SimpleNamespace(Path=lambda p: roots.get(p, original_path(p))))
+    for owner in ("one", "two"):
+        ops.repo_scan(f"https://github.com/{owner}/demo")
+    assert len(set(paths)) == len(set(tags)) == 2
+    assert len(set(logs)) == len(logs)
+    assert len([log for log in logs if "pip_audit" in log]) == 4
 
 
 # ───────────────── repo_scan 경로·로그·태그 충돌 (T11) ─────────────────

@@ -581,7 +581,9 @@ def test_shard_secrets_scans_synthetic_files_and_skips_binary_or_large_files(tmp
         'password = "' + "B" * 24 + '"\n'
         'note = "example API_KEY=' + "C" * 24 + '"\n'
     )
-    (root / "private.pem").write_text("-----BEGIN RSA PRIVATE KEY-----\n")
+    # Assemble synthetic data at runtime so this test source has no literal PEM header.
+    header = "-----BEGIN RSA " + "PRIVATE KEY-----"
+    (root / "private.pem").write_text(header + "\n")
     (root / ".github" / "workflows" / "ci.yml").write_text("token: ${{ secrets.API_KEY }}\n")
     (root / "large.txt").write_text("x" * 2_000_001)
     monkeypatch.setattr(swarm, "ROOT", root)
@@ -601,6 +603,23 @@ def test_shard_secrets_scans_synthetic_files_and_skips_binary_or_large_files(tmp
     assert rec["metrics"]["secret_refs_in_workflows"] == 1
     assert {finding["severity"] for finding in rec["findings"]} == {"error", "warn"}
     assert rec["findings"][-1]["item"] == "비밀 파일 추적됨"
+
+
+def test_tracked_fixture_source_is_clean_but_pem_body_is_an_error(tmp_path, monkeypatch):
+    rel = "tests/test_swarm_coverage.py"
+    source = tmp_path / rel
+    source.parent.mkdir()
+    source.write_bytes(Path(__file__).read_bytes())
+    monkeypatch.setattr(swarm, "ROOT", tmp_path)
+    monkeypatch.setattr(swarm, "OUT", tmp_path / "out")
+    monkeypatch.setattr(swarm.subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        returncode=0, stdout=rel + "\0", stderr=""))
+    assert swarm.shard_secrets("source")["metrics"]["hard"] == 0
+    header = "-----BEGIN RSA " + "PRIVATE KEY-----"
+    source.write_text(header + "\n" + "QUJD" * 16 + "\n-----END RSA PRIVATE KEY-----\n")
+    result = swarm.shard_secrets("body")
+    assert result["metrics"]["hard"] == 1
+    assert result["findings"][0]["severity"] == "error"
 
 
 def test_shard_secrets_returns_measured_failure_when_git_ls_files_raises(tmp_path, monkeypatch):

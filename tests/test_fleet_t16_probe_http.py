@@ -1,5 +1,5 @@
-import pytest
 import agent_probe
+
 
 def test_probe_http_정상_응답_확인(monkeypatch):
     """HTTP 요청이 정상적으로 응답될 때 ok가 True인지 검증한다."""

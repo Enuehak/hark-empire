@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Patch path guard shared by the code agent and the aggregate re-validation.
 
 An AI proposes `{"path": ..., "content": ...}` entries. Before any of that text reaches
@@ -17,12 +16,46 @@ No side effects on import: the callers own the worktree.
 """
 from __future__ import annotations
 
+import ast
+import difflib
+import hashlib
+import json
+import os
 import posixpath
 import re
+import shutil
+import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 MAX_FILE_BYTES = 80_000      # one file in a patch
 MAX_TOTAL_BYTES = 200_000    # the whole patch
+MAX_FILES = 10
+
+
+def patch_digest(patch):
+    """Bind the code report to the exact proposal that passed verification."""
+    return hashlib.sha256(json.dumps(patch, sort_keys=True).encode()).hexdigest()
+
+
+def has_test_assertion(tree):
+    """Only consider assertions inside newly added test cases."""
+    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+    for cls in tree.body:
+        if isinstance(cls, ast.ClassDef) and cls.name.startswith("Test"):
+            functions.extend(node for node in cls.body if isinstance(node, ast.FunctionDef))
+    for test in functions:
+        if not test.name.startswith("test"):
+            continue
+        for node in ast.walk(test):
+            if isinstance(node, ast.Assert) and any(
+                    isinstance(n, (ast.Name, ast.Call)) for n in ast.walk(node.test)):
+                return True
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr.startswith(("assert", "raises"))):
+                return True
+    return False
 
 # NUL and other control characters never belong in a repository path.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -100,6 +133,8 @@ def check_files(entries, *, prefixes=(), files=(), max_file=MAX_FILE_BYTES,
     seen: set[str] = set()
     if not isinstance(entries, list):
         return [], ["patch files are not a list"]
+    if len(entries) > MAX_FILES:
+        return [], [f"patch exceeds the {MAX_FILES} file limit"]
     total = 0
     for item in entries:
         if not isinstance(item, dict):
@@ -111,12 +146,17 @@ def check_files(entries, *, prefixes=(), files=(), max_file=MAX_FILE_BYTES,
             problems.append(f"{str(item.get('path'))[:60]!r}: unusable path")
             continue
         if not is_allowed(path, prefixes, files):
-            problems.append(f"{path} is outside the writable area")
+            problems.append(f"{path}: outside the writable area")
             continue
         if not isinstance(content, str) or not content.strip():
             problems.append(f"{path}: empty content")
             continue
-        size = len(content.encode("utf-8"))
+        try:
+            size = len(content.encode("utf-8"))
+            path.encode("utf-8")
+        except UnicodeError:
+            problems.append("invalid UTF-8 in patch")
+            continue
         if size > max_file:
             problems.append(f"{path}: {size} bytes, over the {max_file // 1000}KB limit")
             continue
@@ -134,3 +174,115 @@ def check_files(entries, *, prefixes=(), files=(), max_file=MAX_FILE_BYTES,
         seen.add(path)
         accepted.append({"path": path, "content": content})
     return accepted, problems
+
+
+def edit_problems(root, entries, *, require_tests=False):
+    """Compare against the actual checkout before either verification or publication."""
+    base = Path(root).resolve()
+    problems = []
+    tested = False
+    for entry in entries:
+        path, content = entry["path"], entry["content"]
+        target = base / path
+        if resolve_within(base, path) != target or target.is_symlink():
+            problems.append(f"{path}: use a regular repository path without links")
+            continue
+        try:
+            original = ""
+            if target.exists():
+                original = target.read_bytes().decode("utf-8")
+                old = original.splitlines()
+                new = content.splitlines()
+                if old == new:
+                    problems.append(f"{path}: unchanged, remove this file")
+                    continue
+                appended = content.startswith(original) and (
+                    not original or original.endswith(("\n", "\r"))
+                    or content[len(original):].startswith(("\n", "\r")))
+                if not appended:
+                    # Bound both proportional and absolute loss. Tests may only grow.
+                    kept = sum(block.size for block in
+                               difflib.SequenceMatcher(None, old, new).get_matching_blocks())
+                    if (path.startswith("tests/") or len(old) - kept > min(20, len(old) // 5)
+                            or (old and not kept)):
+                        problems.append(f"{path}: overwrite rejected, append or edit fewer lines")
+                        continue
+            if path.endswith(".py"):
+                tree = ast.parse(content, filename=path)
+                names = [n.name for n in tree.body if isinstance(
+                    n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+                if len(set(names)) != len(names):
+                    problems.append(f"{path}: duplicate definition would replace existing code")
+                for node in tree.body:
+                    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        continue
+                    body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+                    if not body or all(isinstance(stmt, ast.Pass) or
+                                       (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant))
+                                       for stmt in body):
+                        problems.append(f"{path}: implement {node.name} instead of a stub")
+                if not any(not isinstance(node, (ast.Pass, ast.Expr)) for node in tree.body):
+                    problems.append(f"{path}: provide an implementation, not a placeholder")
+                if path.startswith("tests/") and target.name.startswith("test_"):
+                    additions = ast.parse(content[len(original):])
+                    if has_test_assertion(additions):
+                        tested = True
+                    elif require_tests:
+                        problems.append(f"{path}: add a meaningful test assertion")
+        except (OSError, UnicodeError, SyntaxError, ValueError, RecursionError) as exc:
+            problems.append(f"{path}: {type(exc).__name__} at line {getattr(exc, 'lineno', '?')}")
+    if require_tests and not tested and any(f["path"].startswith("scripts/") for f in entries):
+        problems.append("include a focused offline regression test for script changes")
+    return problems
+
+
+@contextmanager
+def verification_copy(root, entries):
+    """Run each attempt in its own tree, including local edits, without Git rollback."""
+    with tempfile.TemporaryDirectory(prefix="hark-check-") as temp:
+        work = Path(temp) / "repo"
+        shutil.copytree(root, work, symlinks=True, ignore=shutil.ignore_patterns(
+            ".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "out", "artifacts"))
+        for entry in entries:
+            target = work / entry["path"]
+            if resolve_within(work, entry["path"]) != target:
+                raise ValueError("invalid verification target")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(entry["content"].encode("utf-8"))
+        yield work
+
+
+def verify(root, entries, *, run, syntax_check, ruff, suite, suite_name):
+    """Run both agents' checks against the same candidate. Never narrow a failed suite."""
+    paths = [entry["path"] for entry in entries]
+    results = []
+    try:
+        with verification_copy(root, entries) as work:
+            env = {key: os.environ[key] for key in ("PATH", "LANG", "SYSTEMROOT", "TMPDIR")
+                   if key in os.environ}
+            env.update(REPO_ROOT=str(work), OUT_DIR=str(work / "out"), PYTHONPATH="scripts")
+            options = {"cwd": work, "env": env, "isolated": True}
+            results.append({"name": "syntax", **syntax_check("scripts", "tests", root=work)})
+            python_paths = [p for p in paths if p.endswith(".py")]
+            if python_paths:
+                cmd = ruff or [sys.executable, "-m", "ruff"]
+                results.append({"name": "ruff_changed", **run(
+                    [*cmd, "check", *python_paths, "--output-format", "concise"],
+                    **options)})
+            if any(result["rc"] for result in results):
+                return results
+            results.append({"name": suite_name, **run(suite, **options, timeout=900)})
+            tests = [p for p in python_paths if p.startswith("tests/")
+                     and Path(p).name.startswith("test_")]
+            if tests and not results[-1]["rc"]:
+                focused = run(
+                    [sys.executable, "-m", "pytest", "-q", *tests, "-p", "no:cacheprovider"],
+                    **options)
+                if not focused["rc"] and re.search(
+                        r"\b[1-9]\d* (skipped|xfailed|xpassed|deselected)\b", focused["out"]):
+                    focused["rc"] = 1
+                    focused["out"] += "\nChanged tests must run and pass without skips or xfails."
+                results.append({"name": "patch_tests", **focused})
+    except (OSError, ValueError, RuntimeError) as exc:
+        results.append({"name": "verification", "rc": 1, "out": str(exc)})
+    return results

@@ -59,7 +59,7 @@ def test_non_object_entry_is_a_problem_but_others_survive(gate, junk):
     result = gate({"files": [junk, entry("scripts/ok.py")]})
     assert result["ok"] is False
     assert result["problems"] == ["file entry is not an object"]
-    assert [f["path"] for f in result["files"]] == ["scripts/ok.py"]
+    assert result["files"] == []  # one bad entry rejects the whole patch
 
 
 # ---------------------------------------------------------------- 10-file boundary
@@ -70,26 +70,26 @@ def test_ten_files_are_accepted(gate):
     assert [f["path"] for f in result["files"]] == [f"tests/t{i}.py" for i in range(10)]
 
 
-def test_eleventh_file_is_ignored_without_a_problem(gate):
-    """Current behaviour: only the first 10 entries are read; the rest vanish silently."""
+def test_eleventh_file_rejects_the_patch_instead_of_vanishing(gate):
+    """An oversized patch is refused whole; silently dropping entry 11 would ship half a change."""
     result = gate({"files": [entry(f"tests/t{i}.py") for i in range(11)]})
-    assert result["ok"] is True and result["problems"] == []
-    assert len(result["files"]) == 10
-    assert "tests/t10.py" not in [f["path"] for f in result["files"]]
+    assert result == {"ok": False, "problems": ["patch exceeds the 10 file limit"], "files": []}
 
 
-def test_entries_after_the_tenth_are_never_inspected(gate):
+def test_entries_after_the_tenth_are_still_inspected(gate):
     files = [entry(f"tests/t{i}.py") for i in range(10)]
     files += [{"path": "/etc/passwd", "content": ""}, None, entry(".github/workflows/x.yml")]
     result = gate({"files": files})
-    assert result["ok"] is True and result["problems"] == []
+    assert result["ok"] is False and result["files"] == []
+    assert "off limits" in problems_of(result)
 
 
-def test_invalid_entries_use_up_the_ten_entry_window(gate):
+def test_invalid_entries_count_toward_the_ten_file_limit(gate):
     files = [{"path": "../x", "content": "a"}] * 3 + [entry(f"tests/t{i}.py") for i in range(8)]
     result = gate({"files": files})
-    assert len(result["problems"]) == 3
-    assert len(result["files"]) == 7  # 11 entries: the last valid one is cut off
+    assert result == {"ok": False, "problems": ["patch exceeds the 10 file limit"], "files": []}
+    within = gate({"files": files[:10]})
+    assert len(within["problems"]) == 3 and within["files"] == []
 
 
 # ---------------------------------------------------------------- per-file size (80,000 bytes)
@@ -104,7 +104,6 @@ def test_file_one_byte_over_the_limit_is_refused_with_its_size(gate):
     assert result["ok"] is False
     assert "scripts/a.py: 80001 bytes, over the 80KB limit" in result["problems"]
     assert result["files"] == []
-    assert "no file survived the path/content gate" in result["problems"]
 
 
 def test_limit_counts_utf8_bytes_not_characters(gate):
@@ -130,7 +129,7 @@ def test_total_one_byte_over_the_cap_is_refused_and_stops_the_scan(gate):
     result = gate({"files": files})
     assert result["ok"] is False
     assert "patch is 200001 bytes, over the 200KB cap" in result["problems"]
-    assert [f["path"] for f in result["files"]] == ["tests/a.py", "tests/b.py"]  # d.py never reached
+    assert result["files"] == []  # nothing from an oversized patch is applied
 
 
 def test_ten_files_of_twenty_thousand_bytes_fit_exactly(gate):
@@ -144,7 +143,7 @@ def test_file_refused_for_size_does_not_count_toward_the_total(gate):
     result = gate({"files": files})
     assert result["ok"] is False
     assert [p for p in result["problems"] if "cap" in p] == []
-    assert len(result["files"]) == 3
+    assert result["files"] == []
 
 
 def test_file_refused_for_a_secret_still_counts_toward_the_total(gate):
@@ -153,7 +152,7 @@ def test_file_refused_for_a_secret_still_counts_toward_the_total(gate):
              entry("tests/a.py", FILE_LIMIT), entry("tests/b.py", 40_001)]
     result = gate({"files": files})
     assert any("200KB cap" in p for p in result["problems"])
-    assert [f["path"] for f in result["files"]] == ["tests/a.py"]
+    assert result["files"] == []
 
 
 # ---------------------------------------------------------------- secrets
@@ -180,11 +179,11 @@ def test_secret_looking_content_is_refused(gate, name):
     assert result["files"] == []
 
 
-def test_secret_in_one_file_does_not_hide_a_clean_file(gate):
+def test_secret_in_one_file_rejects_the_clean_file_too(gate):
     bad = {"path": "scripts/bad.py", "content": "t = '" + "ghp_" + "A" * 20 + "'"}
     result = gate({"files": [bad, entry("scripts/good.py")]})
     assert result["ok"] is False
-    assert [f["path"] for f in result["files"]] == ["scripts/good.py"]
+    assert result["files"] == []
 
 
 @pytest.mark.parametrize("content", [
@@ -264,14 +263,14 @@ def test_missing_content_key_is_empty_content(gate):
     assert "scripts/a.py: empty content" in result["problems"]
 
 
-def test_empty_content_is_reported_before_the_workflow_rule(gate):
+def test_workflow_rule_applies_even_to_empty_content(gate):
     result = gate({"files": [{"path": ".github/workflows/x.yml", "content": ""}]})
-    assert ".github/workflows/x.yml: empty content" in result["problems"]
+    assert result["ok"] is False and "off limits" in problems_of(result)
 
 
 def test_ok_is_true_only_when_there_are_no_problems(gate):
     result = gate({"files": [entry("scripts/a.py"), entry("src/b.py")]})
-    assert result["ok"] is False and len(result["files"]) == 1
+    assert result["ok"] is False and result["files"] == []
     assert result["problems"] == ["src/b.py: outside the writable area"]
 
 

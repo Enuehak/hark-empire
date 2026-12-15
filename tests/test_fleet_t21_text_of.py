@@ -1,5 +1,5 @@
-import pytest
 import agent_audit
+
 
 def test_text_of_success():
     """정상 응답에서 텍스트 추출 테스트"""

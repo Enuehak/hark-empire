@@ -3,7 +3,50 @@
 agent_ui 는 검사 항목을 {"code": ...} 로 쓰는데 agent_audit 이 오래 "name" 으로 읽어
 콘솔 오류 수가 늘 0 으로 감사 패널에 전달됐다. 그 회귀를 고정한다.
 """
+import json
+
 import agent_audit
+
+
+def test_auditor_recovers_from_timeout_and_counts_one_complete_vote_per_family(monkeypatch, tmp_path):
+    families = ["offline", "v1", "v2", "Meta", "meta", "other"]
+    monkeypatch.setattr(agent_audit, "panel", lambda: [("test", m, m) for m in families])
+    monkeypatch.setattr(agent_audit, "OUT", tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+    def ask(vendor, model, messages):
+        if model == "offline":
+            raise TimeoutError()
+        score = {"Meta": 71, "other": 81}.get(model, 0)
+        text = '{"score":40,"score":60}' if model == "v1" else json.dumps({"score": score})
+        choice = {"message": {"content": text}, "finish_reason": "length" if model == "v2" else "stop"}
+        return {"ok": True, "body": json.dumps({"choices": [choice]})}
+
+    monkeypatch.setattr(agent_audit, "ask", ask)
+    report = agent_audit.run_audit({}, {})
+    assert report["panel_ok"] == 2 and report["median"] == 76
+    assert report["panel"][0]["error"] == "TimeoutError"
+
+
+def test_panel_counts_each_family_once_and_discards_malformed_votes(monkeypatch, tmp_path):
+    answers = iter([
+        {"score": True}, {"score": 999}, {"score": 90, "deductions": ["bad"]},
+        {"score": 70, "deductions": [{"item": "latency"}] * 3},
+        {"score": 80, "deductions": [{"item": "latency"}]},
+    ])
+
+    def ask(*args):
+        message = {"content": json.dumps(next(answers))}
+        return {"ok": True, "body": json.dumps({"choices": [{"message": message}]})}
+
+    monkeypatch.setattr(agent_audit, "panel", lambda: [("local", "demo", str(i)) for i in range(5)])
+    monkeypatch.setattr(agent_audit, "ask", ask)
+    monkeypatch.setattr(agent_audit, "OUT", tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    report = agent_audit.run_audit({}, {})
+    assert report["panel_ok"] == 2
+    assert report["median"] == 75
+    assert report["deductions"][0]["votes"] == 2
 
 
 def surface(name, **extra):

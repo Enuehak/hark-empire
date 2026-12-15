@@ -1,15 +1,23 @@
 """UI부: for each target. Repo (github URL / .git, optional #branch) -> clone, install, lint, build, serve, screenshot + Lighthouse.
 Live URL -> screenshot + Lighthouse only. Page paths: task lines starting with '/' (default '/')."""
-import json, os, re, subprocess, time, pathlib, urllib.request
+import json
+import os
+import pathlib
+import re
+import subprocess
+import time
+import urllib.request
+
+from common import OUT, TARGETS, TASK, finish
 from playwright.sync_api import sync_playwright
-from common import OUT, TASK, TARGETS, finish
+
 PATHS = [l.strip() for l in TASK.splitlines() if l.strip().startswith("/")] or ["/"]
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True); SHOTS = OUT / "shots"; SHOTS.mkdir(exist_ok=True); LH = OUT / "lighthouse"; LH.mkdir(exist_ok=True)
 LIGHTHOUSE = pathlib.Path(__file__).resolve().parents[1] / ".github/ci/ui/node_modules/.bin/lighthouse"
 
 def sh(cmd, cwd=None, log=None, timeout=900, env=None):
     t0 = time.monotonic()
-    try: p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, capture_output=True, text=True, timeout=timeout, env={**os.environ, **(env or {})}); rc, out = p.returncode, p.stdout + p.stderr
+    try: p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, check=False, capture_output=True, text=True, timeout=timeout, env={**os.environ, **(env or {})}); rc, out = p.returncode, p.stdout + p.stderr
     except subprocess.TimeoutExpired: rc, out = 124, f"timeout after {timeout}s"
     except OSError as e: rc, out = 127, str(e)
     if log: (LOGS / log).write_text(out[-200000:])
@@ -18,7 +26,7 @@ def slug(s): return re.sub(r"[^a-zA-Z0-9]+", "_", s)[:60]
 def wait_up(url, secs=90):
     for _ in range(secs):
         try: urllib.request.urlopen(url, timeout=3); return True
-        except Exception: time.sleep(1)
+        except (OSError, ValueError): time.sleep(1)
     return False
 def shoot(base, tag):
     res = []
@@ -36,7 +44,8 @@ def shoot(base, tag):
         try:
             j = json.loads(pathlib.Path(f"{LH}/{s}.report.json").read_text())
             scores = {k: round((v.get("score") or 0) * 100) for k, v in j["categories"].items()}
-        except Exception: pass
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            scores = {}
         res.append({"url": u, "screenshot_rc": rc, "lighthouse": scores, "lighthouse_rc": lrc,
                     "screenshot_seconds": shot_seconds, "lighthouse_seconds": lighthouse_seconds})
     return res

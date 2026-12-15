@@ -1,5 +1,5 @@
-import pytest
 import agent_ui
+
 
 def test_default_returns_all_viewports(monkeypatch):
     """UI_VIEWPORTS가 설정되지 않았을 때 모든 뷰포트를 반환한다."""

@@ -1,10 +1,17 @@
+import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from email.utils import formatdate
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from model_rate_limit import TokenBudget, post_with_budget, request_cost, retry_after_seconds
+from model_rate_limit import (
+    TokenBudget,
+    post_with_budget,
+    request_cost,
+    retry_after_seconds,
+)
 
 
 class RateLimitTests(unittest.TestCase):
@@ -37,6 +44,43 @@ class RateLimitTests(unittest.TestCase):
         self.assertIs(self.post(send), ok)
         self.assertEqual(self.delays, [2, 58])
         limited.close.assert_called_once()
+
+    def test_parallel_capacity_stays_reserved_until_completion(self):
+        entered = threading.Event()
+        release = threading.Event()
+        second = Mock(return_value=self.response(200))
+
+        def first():
+            entered.set()
+            assert release.wait(3)
+            return self.response(200)
+
+        with ThreadPoolExecutor(2) as pool:
+            a = pool.submit(self.post, first)
+            assert entered.wait(2)
+            b = pool.submit(self.post, second)
+            try:
+                with self.assertRaises(TimeoutError):
+                    b.result(timeout=0.05)
+                second.assert_not_called()
+            finally:
+                release.set()
+            assert a.result().status_code == b.result().status_code == 200
+        assert self.delays == [60] and self.budget.used == 600
+
+    def test_unavailable_retry_keeps_budget_and_closes_previous_response(self):
+        first, ok = self.response(503, "1"), self.response(200)
+        assert self.post(Mock(side_effect=[first, ok]), 100) is ok
+        assert self.budget.used == 200 and self.delays == [1]
+        first.close.assert_called_once()
+
+    def test_invalid_limits_and_retry_header_types(self):
+        for limit in (True, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                TokenBudget(limit)
+        assert retry_after_seconds(0) == 0
+        for header in ([1], {"delay": 1}):
+            assert retry_after_seconds(header) is None
 
     def test_retry_after_http_date_and_invalid(self):
         self.assertEqual(retry_after_seconds(formatdate(160, usegmt=True), now=lambda: 100), 60)
@@ -120,9 +164,8 @@ class RateLimitTests(unittest.TestCase):
 
     def test_budget_must_be_positive(self):
         for limit in (0, -5):
-            with self.subTest(limit=limit):
-                with self.assertRaises(ValueError):
-                    TokenBudget(limit)
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                TokenBudget(limit)
 
     def test_request_exactly_at_limit_does_not_wait(self):
         self.budget.wait_for_capacity(1000)
@@ -211,3 +254,10 @@ def test_retry_after_600_seconds_parsed_and_not_retried():
     assert result is limited
     assert send.call_count == 1
     assert delays == []
+
+
+def test_message_cost_counts_all_frames_and_only_text_bytes():
+    frames = [{}, {"content": None}, {"content": 42}, {"content": ["text"]},
+              {"content": False}, {"content": {}}, {"content": "한A"}]
+    assert request_cost([]) == 512 + 32
+    assert request_cost(iter(frames)) == 512 + 32 + 16 * len(frames) + 4
