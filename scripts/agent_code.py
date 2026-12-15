@@ -101,7 +101,7 @@ def ask(vendor, model, messages, max_tokens=2200, temperature=0.2):
 
 
 def text_of(res):
-    if not res.get("ok"):
+    if not isinstance(res, dict) or not res.get("ok"):
         return ""
     try:
         choice = json.loads(res["body"])["choices"][0]
