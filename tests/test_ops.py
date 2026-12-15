@@ -510,3 +510,34 @@ def test_http_health_summary_unknown_and_malformed_input_not_hidden():
     assert summary["status"] == "unknown" and summary["slowest"] is None
     # up 이 n 을 넘으면 n 으로 잘라 100% 초과를 막는다
     assert ops.http_health_summary([{"up": 9, "n": 5}])["availability_pct"] == 100.0
+
+
+def test_http_code_class_summary_ok_for_success_and_redirect():
+    summary = ops.http_code_class_summary(["200", "204", 301, " 302 "])
+    assert summary["status"] == "ok" and summary["total"] == 4
+    assert summary["2xx"] == 2 and summary["3xx"] == 2
+    assert summary["up"] == 4 and summary["up_pct"] == 100.0
+    assert summary["error"] == 0 and summary["unknown"] == 0
+
+
+def test_http_code_class_summary_attention_for_mixed_failures():
+    summary = ops.http_code_class_summary(["200", "404", "500", "ERR", "err"])
+    assert summary["status"] == "attention"
+    assert summary["4xx"] == 1 and summary["5xx"] == 1 and summary["error"] == 2
+    assert summary["up"] == 1 and summary["up_pct"] == 20.0
+
+
+def test_http_code_class_summary_down_when_no_success():
+    summary = ops.http_code_class_summary([503, "404", "ERR"])
+    assert summary["status"] == "down" and summary["up"] == 0
+    assert summary["up_pct"] == 0.0 and summary["total"] == 3
+
+
+def test_http_code_class_summary_unknown_and_malformed_not_hidden():
+    assert ops.http_code_class_summary(None)["status"] == "unknown"
+    assert ops.http_code_class_summary([])["up_pct"] is None
+    codes = [True, None, "abc", 99, 600, "200.0", 101]
+    summary = ops.http_code_class_summary(codes)
+    assert summary["unknown"] == 6 and summary["1xx"] == 1
+    assert summary["status"] == "down"  # 1xx 만으로는 up 으로 세지 않는다
+    assert codes == [True, None, "abc", 99, 600, "200.0", 101]  # 입력 변경 없음

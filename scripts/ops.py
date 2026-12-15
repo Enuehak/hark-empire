@@ -257,3 +257,42 @@ def http_health_summary(results):
             "availability_pct": round(up / samples * 100, 1) if samples else None,
             "down_targets": down_targets, "slowest": slowest,
             "tls_warn": tls_warn, "tls_expired": tls_expired}
+
+
+def http_code_class_summary(codes):
+    """http_check codes 목록 → 상태코드 등급별 요약 dict(순수 함수, 입력 변경 없음).
+
+    문자열/정수 코드를 1xx~5xx 로 분류하고, "ERR" 는 error, 그 외
+    해석 불가·범위 밖 값은 unknown 으로 따로 센다(조용히 성공으로 숨기지 않음).
+    status: 코드가 없으면 "unknown", 2xx/3xx 가 하나도 없으면 "down",
+    성공이 있으나 4xx/5xx/error/unknown 이 섞이면 "attention", 전부
+    1xx~3xx 이면 "ok".
+    """
+    rows = list(codes) if isinstance(codes, (list, tuple)) else []
+    counts = {"1xx": 0, "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0, "error": 0, "unknown": 0}
+    for code in rows:
+        if isinstance(code, str) and code.strip().upper() == "ERR":
+            counts["error"] += 1
+            continue
+        value = None
+        if isinstance(code, int) and not isinstance(code, bool):
+            value = code
+        elif isinstance(code, str) and code.strip().isdigit():
+            value = int(code.strip())
+        if value is not None and 100 <= value <= 599:
+            counts[f"{value // 100}xx"] += 1
+        else:
+            counts["unknown"] += 1
+    total = len(rows)
+    up = counts["2xx"] + counts["3xx"]
+    problems = counts["4xx"] + counts["5xx"] + counts["error"] + counts["unknown"]
+    if not total:
+        status = "unknown"
+    elif not up:
+        status = "down"
+    elif problems:
+        status = "attention"
+    else:
+        status = "ok"
+    return {"status": status, "total": total, "up": up,
+            "up_pct": round(up / total * 100, 1) if total else None, **counts}
