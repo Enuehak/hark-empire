@@ -142,32 +142,44 @@ def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None =
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / f"shard-{shard}.json").write_text(
             json.dumps(rec, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    except (OSError, TypeError, ValueError) as exc:
+    except (OSError, TypeError, ValueError, RecursionError) as exc:
         _console(f"[warn] shard json not written: {type(exc).__name__}: {exc}")
+
+    def summary_text(value):
+        try:
+            return str(value)
+        except (TypeError, ValueError, RecursionError):
+            return "[unavailable]"
 
     errors = [f for f in findings if severity_of(f) == "error"]
     warns = [f for f in findings if severity_of(f) == "warn"]
     head = ("✅" if ok and not errors else "⛔" if not ok else "⚠️")
     lines = [f"### {head} `{shard}` ({kind})", ""]
     if note:
-        lines += [f"- {note}", ""]
+        lines += [f"- {summary_text(note)}", ""]
     for k, v in metrics.items():
-        lines.append(f"- {k}: {v}")
+        lines.append(f"- {summary_text(k)}: {summary_text(v)}")
     if findings:
         lines += ["", f"**발견 {len(findings)}건** (오류 {len(errors)} / 경고 {len(warns)})"]
         for f in findings[:12]:
-            lines.append(f"- [{severity_of(f)}] {f.get('item', '')} — {f.get('detail', '')}"
-                         + (f" → {f.get('fix')}" if f.get("fix") else ""))
+            item = summary_text(f.get("item", ""))
+            detail = summary_text(f.get("detail", ""))
+            fix = f.get("fix")
+            lines.append(f"- [{severity_of(f)}] {item} — {detail}"
+                         + (f" → {summary_text(fix)}" if fix else ""))
     md = "\n".join(lines) + "\n"
     # 결론 JSON 은 이미 남았다. 사람이 읽는 사본을 못 써도 샤드 결과를 버리지 않는다.
     try:
         (OUT / f"shard-{shard}.md").write_text(md, encoding="utf-8")
-        step = os.environ.get("GITHUB_STEP_SUMMARY")
-        if step:
+    except (OSError, ValueError) as exc:
+        _console(f"[warn] shard summary not written (artifact): {type(exc).__name__}: {exc}")
+    step = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step:
+        try:
             with open(step, "a", encoding="utf-8") as fh:
                 fh.write(md + "\n")
-    except (OSError, ValueError) as exc:
-        _console(f"[warn] shard summary not written: {type(exc).__name__}: {exc}")
+        except (OSError, ValueError) as exc:
+            _console(f"[warn] shard summary not written (step): {type(exc).__name__}: {exc}")
     _console(md)
     return rec
 
