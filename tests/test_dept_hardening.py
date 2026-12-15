@@ -356,3 +356,69 @@ def test_safe_shoot_turns_a_browser_failure_into_an_error_string(monkeypatch):
     assert ui.safe_shoot("http://x", "t") == ([], "RuntimeError: Executable doesn't exist")
     monkeypatch.setattr(ui, "shoot", lambda _b, _t: [{"url": "http://x/"}])
     assert ui.safe_shoot("http://x", "t") == ([{"url": "http://x/"}], "")
+
+
+# ---------------------------------------------------------------- cycle 9: swarm intel and plan
+
+def test_intel_items_drops_unusable_rows_and_fills_null_fields():
+    good = {"full_name": "a/b", "html_url": "https://github.com/a/b", "stargazers_count": 5, "forks_count": 1,
+            "pushed_at": "2026-12-01T00:00:00Z", "topics": ["ai"], "license": {"spdx_id": "MIT"}, "description": "d"}
+    nulls = {"full_name": "c/d", "html_url": "https://github.com/c/d", "stargazers_count": None, "forks_count": "9",
+             "pushed_at": None, "topics": None, "license": "MIT", "description": None}
+    rows = swarm.intel_items({"items": [good, nulls, None, "x", {"full_name": "", "html_url": "u"},
+                                        {"full_name": "e/f"}, {"html_url": "u"}]})
+    assert [r["full_name"] for r in rows] == ["a/b", "c/d"]
+    assert rows[0] == good
+    assert rows[1] == {"full_name": "c/d", "html_url": "https://github.com/c/d", "stargazers_count": 0,
+                       "forks_count": 0, "pushed_at": "", "topics": [], "license": None, "description": ""}
+    assert nulls["pushed_at"] is None  # input is not modified
+    for bad in (None, [], "text", {"items": None}, {"items": {"a": 1}}, {"message": "rate limited"}):
+        assert swarm.intel_items(bad) == []
+
+
+def test_shard_intel_survives_malformed_search_results(tmp_path, monkeypatch):
+    monkeypatch.setattr(swarm, "OUT", tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(swarm.time, "sleep", lambda *_a: None)
+    monkeypatch.setattr(swarm, "INTEL_QUERIES", {"ai": [("q1", "x {recent}"), ("q2", "y {recent}"), ("q3", "z {recent}")]})
+    answers = iter([
+        {"ok": True, "status": 200, "data": ["not", "a", "dict"]},
+        {"ok": True, "status": 200, "data": {"items": [
+            {"full_name": "a/b", "html_url": "https://github.com/a/b", "stargazers_count": None,
+             "forks_count": None, "pushed_at": None, "topics": None, "license": None, "description": None},
+            {"full_name": "c/d", "html_url": "https://github.com/c/d", "stargazers_count": 7, "forks_count": 0,
+             "pushed_at": "2999-01-01T00:00:00Z", "topics": ["ai"], "license": {"spdx_id": "MIT"}, "description": "x"},
+            {"name": "no full_name"}]}},
+        {"ok": True, "status": 200},
+    ])
+    monkeypatch.setattr(swarm, "gh_search", lambda _q: next(answers))
+    rec = swarm.shard_intel("intel-ai", "ai")
+    assert rec["ok"] is True
+    assert rec["metrics"]["repos"] == 2 and rec["metrics"]["active_120d"] == 1
+    assert rec["metrics"]["top"] == "c/d, a/b"
+    saved = json.loads((tmp_path / "intel-ai.json").read_text())
+    assert [q["returned"] for q in saved["queries"]] == [0, 2, 0]
+
+
+def _matrix(tmp_path):
+    path = tmp_path / "matrix.json"
+    path.write_text(json.dumps({"shards": [{"shard": "probe-a", "kind": "probe"}]}))
+    return path
+
+
+def test_plan_without_github_output_prints_the_plan_instead_of_keyerror(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert swarm.plan_shards("", _matrix(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert 'matrix={"include": [{"shard": "probe-a", "kind": "probe"}]}' in out and "count=1" in out
+
+
+def test_plan_writes_three_lines_and_reports_an_unwritable_output(tmp_path, monkeypatch, capsys):
+    target = tmp_path / "gh-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(target))
+    assert swarm.plan_shards("", _matrix(tmp_path)) == 0
+    assert target.read_text().splitlines() == [
+        'matrix={"include": [{"shard": "probe-a", "kind": "probe"}]}', "count=1", "names=probe-a"]
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path))  # a directory
+    assert swarm.plan_shards("", _matrix(tmp_path)) == 1
+    assert "GITHUB_OUTPUT" in capsys.readouterr().out
