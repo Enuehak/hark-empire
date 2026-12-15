@@ -8,7 +8,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from model_rate_limit import TokenBudget, post_with_budget, request_cost, retry_after_seconds
+from model_rate_limit import (
+    TokenBudget,
+    post_with_budget,
+    request_cost,
+    retry_after_seconds,
+)
 
 
 def _helpers():
@@ -18,7 +23,7 @@ def _helpers():
              if (isinstance(n, ast.FunctionDef) and n.name in ("parse_models", "parse_prompts"))
              or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "DEFAULT")]
     ns = {}
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(src), "exec"), ns)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(src), "exec"), ns)  # noqa: S102 - trusted repo source
     return ns
 
 

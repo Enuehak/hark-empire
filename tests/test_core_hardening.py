@@ -532,3 +532,35 @@ def test_existing_suite_runs_alone_only_for_mixed_patches(tmp_path, entries, sui
     assert all(str(cwd) == repo_root for _, cwd, repo_root in seen)
     if suite_runs == 2:
         assert suites[0][1] != suites[1][1]  # the bare tree is a separate copy
+
+
+# ---------------------------------------------------------------- cycle 15: memory failure paths
+
+
+def test_memory_entry_with_a_lone_surrogate_is_kept_and_readable(tmp_path, monkeypatch):
+    from hark_tasks.memory import append_memory
+
+    log = tmp_path / "memory.md"
+    monkeypatch.setenv("HARK_MEMORY_PATH", str(log))
+    append_memory("before")
+    append_memory("broken \ud83d emoji")
+    append_memory("after")
+    lines = log.read_bytes().decode("utf-8").splitlines()  # strict decode must succeed
+    assert len(lines) == 3
+    assert lines[1].endswith(" broken ? emoji") and lines[2].endswith(" after")
+
+
+def test_configured_memory_path_does_not_need_a_home_directory(tmp_path, monkeypatch):
+    from hark_tasks import memory
+
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(memory.Path, "home", staticmethod(no_home))
+    log = tmp_path / "state" / "memory.md"
+    monkeypatch.setenv("HARK_MEMORY_PATH", str(log))
+    memory.append_memory("event")
+    assert log.read_text().endswith(" event\n")
+    monkeypatch.delenv("HARK_MEMORY_PATH")
+    with pytest.raises(RuntimeError):
+        memory.append_memory("event")  # the default still reports the real cause

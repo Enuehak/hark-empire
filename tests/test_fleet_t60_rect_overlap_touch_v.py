@@ -1,8 +1,7 @@
 """Offline boundary tests for agent_ui.rect_overlap_touch_verdict."""
 
-import pytest
-
 import agent_ui as ui
+import pytest
 
 
 def _rect(x=0, y=0, width=44, height=44):
