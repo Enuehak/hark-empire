@@ -682,6 +682,20 @@ def finding_severity_tally(records):
     return tally
 
 
+def failure_cause_top_1840(records):
+    """Most frequent shard failure cause as ``(cause, count)``.
+
+    Ties keep the timeout/network/selector/other order of
+    ``failure_cause_counts``; returns ``(None, 0)`` when nothing failed.
+    Pure and total: malformed records are ignored by the counter.
+    """
+    counts = failure_cause_counts(records)
+    cause, count = max(counts.items(), key=lambda item: item[1])
+    if not count:
+        return (None, 0)
+    return (cause, count)
+
+
 if __name__ == "__main__":
     main()
 
