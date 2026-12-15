@@ -109,7 +109,10 @@ jobs:
       - name: Install lint/test deps
         if: matrix.kind == 'ruff' || matrix.kind == 'pytest'
         run: |
-          python -m pip install -q ruff==0.17.7 pytest==9.2.0
+          # pytest 샤드는 `pytest tests/` 전체를 수집하므로, 수집 단계에서 import 되는
+          # 서드파티까지 필요하다: scripts/models.py → requests, scripts/ui.py → playwright.
+          # 고정 핀은 .github/ci/qa-requirements.txt 한 곳에만 둔다(pytest 포함).
+          python -m pip install -q ruff==0.17.7 -r .github/ci/qa-requirements.txt
 
       - name: Run shard
         env:
