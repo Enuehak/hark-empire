@@ -361,3 +361,30 @@ def test_non_retryable_status_is_returned_once_and_still_charged():
     assert delays == []
     assert budget.used == 100
     failed.close.assert_not_called()
+
+
+
+# --- T8 w16: pick_fallback_model_2005 (models.py) ---
+
+def test_pick_fallback_model_prefers_preferred_when_usable():
+    from models import pick_fallback_model_2005
+
+    assert pick_fallback_model_2005(["a", "b", "c"], preferred="c") == "c"
+    assert pick_fallback_model_2005(["a", "b"], preferred=" b ") == "b"
+
+
+def test_pick_fallback_model_skips_failed_and_falls_back_in_order():
+    from models import pick_fallback_model_2005
+
+    assert pick_fallback_model_2005(["a", "b", "c"], failed=["a"]) == "b"
+    assert pick_fallback_model_2005(["a", "b", "c"], failed={"a", "b"}, preferred="a") == "c"
+    assert pick_fallback_model_2005(["a", "b"], failed=[" a ", "b"]) is None
+
+
+def test_pick_fallback_model_ignores_blanks_dupes_and_bad_types():
+    from models import pick_fallback_model_2005
+
+    assert pick_fallback_model_2005(["", "  ", None, 42, " a ", "a", "b"]) == "a"
+    assert pick_fallback_model_2005([]) is None
+    assert pick_fallback_model_2005(None, preferred="ghost") is None
+    assert pick_fallback_model_2005(["a"], preferred="ghost") == "a"
