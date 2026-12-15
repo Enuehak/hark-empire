@@ -116,3 +116,17 @@ def post_with_budget(send, budget, tokens, *, sleep=time.sleep, jitter=random.un
             return response
         response.close()
         sleep(delay)
+
+
+def remaining_capacity(limit, used, in_flight=0):
+    """Tokens still available under ``limit`` after ``used`` and ``in_flight``.
+
+    Pure helper: validates inputs like the budget itself (bools, NaN/inf,
+    negatives and non-numbers raise ``ValueError``) and never returns a
+    negative value, so callers can compare a request cost against it
+    directly without re-deriving the floor-at-zero rule.
+    """
+    limit = _checked_tokens(limit)
+    used = _checked_tokens(used)
+    in_flight = _checked_tokens(in_flight)
+    return max(0, limit - used - in_flight)
