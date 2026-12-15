@@ -96,6 +96,18 @@ def record_metrics(rec) -> dict:
     return metrics if isinstance(metrics, dict) else {}
 
 
+def shard_summary_line(rec) -> str:
+    """샤드 레코드 한 줄 요약. 형식이 틀린 레코드도 예외 없이 요약한다."""
+    findings = record_findings(rec)
+    errors = sum(1 for f in findings if severity_of(f) == "error")
+    warns = sum(1 for f in findings if severity_of(f) == "warn")
+    ok = rec.get("ok") is True if isinstance(rec, dict) else False
+    kind = rec.get("kind") if isinstance(rec, dict) else None
+    kind = kind.strip() if isinstance(kind, str) and kind.strip() else "?"
+    head = "✅" if ok and not errors else "⛔" if not ok else "⚠️"
+    return f"{head} {record_name(rec)} ({kind}) 오류 {errors} / 경고 {warns}"
+
+
 def severity_of(finding, default: str = "warn") -> str:
     severity = finding.get("severity") if isinstance(finding, dict) else None
     return severity if isinstance(severity, str) and severity else default
