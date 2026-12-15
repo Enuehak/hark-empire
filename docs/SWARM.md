@@ -169,3 +169,62 @@ GITHUB_OUTPUT=/dev/stdout python scripts/swarm.py plan --lanes ""
 | `GITHUB_OUTPUT` | 없음 | `plan` 결과를 쓸 파일. 로컬에서는 직접 지정해야 한다 |
 
 비밀값은 환경변수로만 넘기고 문서·로그·결과 파일에 값을 적지 않는다.
+
+## 실측 스냅샷 (보강, `e0b7050` 기준)
+
+아래 수치는 이 커밋의 `.github/ci/swarm-matrix.json`과
+`scripts/swarm.py`를 직접 읽고 `plan`을 실행해 확인한 값이다.
+정의가 바뀌면 이 절부터 다시 재야 한다.
+
+### 샤드 구성 실측
+
+- 전체 샤드는 **20개**다. 종류별로는 `ui` 8개, `hscroll` 2개,
+  `intel` 2개, 그리고 `contrast`·`touch`·`ttfb`·`vitals`·`ruff`·
+  `pytest`·`secrets`·`probe`가 각 1개씩이다.
+- 브라우저가 필요한 샤드(`"browser": true`)는 13개
+  (`ui` 8 + `contrast` 1 + `touch` 1 + `hscroll` 2 + `vitals` 1)이고,
+  나머지 7개(`ttfb`·`ruff`·`pytest`·`secrets`·`intel` 2·`probe`)는
+  브라우저 없이 돈다. 로컬에서 브라우저 설치가 막혔을 때는 뒤쪽
+  7개부터 확인하면 측정 자체는 이어갈 수 있다.
+- 측정 대상 페이지는 코드의 `PAGES` 기준 4곳
+  (`/`, `/workspace/chats/new`, `/models/workers`, `/mc/`)이고,
+  생존 프로브(`PROBES`)는 6곳이다. 프로브 중 HTML 표식을 확인하는
+  곳이 3곳(`/`, `/models/workers`, `/mc/`), JSON 형식을 확인하는
+  곳이 3곳(`/models/api/conv/health`, `/models/api/unattended`,
+  `/models/api/pulse`)이다.
+- 뷰포트는 데스크톱 1440×900, 모바일 390×844 두 가지뿐이다.
+
+### 예산 상수 실측 (기존 문서와 다른 값 주의)
+
+`scripts/swarm.py` 상수 기준 현재 예산은 아래와 같다.
+특히 **TTFB 예산은 2,000ms**로, 위쪽 "손으로 확인하기" 절에 적힌
+1,000ms와 다르다. 러너가 미국에서 재는 왕복 지연을 감안한 값이라는
+주석이 코드에 붙어 있으니, 경고를 해석할 때는 2,000ms를 기준으로 본다.
+
+| 항목 | 코드 상수 | 값 |
+|---|---|---|
+| TTFB | `TTFB_BUDGET_MS` | 2,000ms |
+| 전체 로드 | `TOTAL_BUDGET_MS` | 3,000ms |
+| FCP / LCP | `FCP_BUDGET_MS` / `LCP_BUDGET_MS` | 각 2,500ms |
+| CLS | `CLS_BUDGET` | 0.10 |
+| 터치타깃 최소 | `TOUCH_MIN_PX` | 44px |
+| 대비 AA (일반 / 큰 글자) | `CONTRAST_AA` / `CONTRAST_LARGE` | 4.5:1 / 3.0:1 |
+
+### `plan` 실행 실측
+
+로컬에서 실제로 돌려 확인한 결과다(종료 코드 모두 0).
+
+```bash
+GITHUB_OUTPUT=/tmp/plan.txt python scripts/swarm.py plan --lanes ""
+# → count=20, 샤드 20개 전부
+
+GITHUB_OUTPUT=/tmp/plan.txt python scripts/swarm.py plan --lanes "ui-mobile,probe"
+# → count=5
+#   ui-mobile-home, ui-mobile-chat, ui-mobile-workers,
+#   ui-mobile-mc, probe-endpoints
+```
+
+`GITHUB_OUTPUT` 파일에는 `matrix=`(샤드 정의 JSON, `include` 배열),
+`count=`(잡힌 샤드 수), `names=`(쉼표로 이은 샤드 이름) 세 줄이
+쓰인다. 집계 숫자가 이상하면 샤드를 다시 돌리기 전에 이 세 줄로
+계획 단계에서 몇 개가 잡혔는지부터 대조한다.

@@ -105,3 +105,10 @@ PUBLISH=false python scripts/agent_aggregate.py     # 보고서만 (PR·큐 없�
 3. `PYTHONPATH=scripts python3 -m pytest tests -q --ignore=tests/test_e2e.py` 로 전체 테스트를 돌립니다.
 4. `ruff check --isolated --select E9,F63,F7,F82 scripts tests` 로 문법·미정의 이름을 검사합니다.
 5. 통과한 뒤에만 패치를 제출하고, 제출이 pending이면 착지 완료라고 말하지 않습니다.
+
+## 릴레이 사이클 운영 메모 (relay-1810)
+
+- 사이클마다 최신 `main`을 다시 받아 기준선 pytest 수치를 먼저 실측합니다.
+- 워커 패치는 태스크별로 병합한 뒤 전체 pytest와 ruff를 다시 돌리고 나서 제출합니다.
+- 업로드 응답이 `pending`이면 착지 완료가 아닙니다. 서버 격리 검증과 PR 확인 후에만 완료라고 말합니다.
+- `.github/` 경로는 업로드가 차단되므로 체크리스트류 문서는 `scripts/` 주석이나 `docs/`로 옮겨 제출합니다.
