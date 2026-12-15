@@ -907,6 +907,21 @@ def median_shard_latency_ms(records):
     return (values[mid - 1] + values[mid]) / 2
 
 
+def failure_share_percent(records):
+    """Percent of dict shard records that failed, rounded to one decimal.
+
+    Pure and total: non-dict entries are ignored and an empty (or all
+    malformed) input yields 0.0 instead of dividing by zero, so a partial
+    shard list cannot kill the aggregate report. A record counts as failed
+    when its ``ok`` flag is falsy, matching ``failure_cause_counts``.
+    """
+    dicts = [rec for rec in records or [] if isinstance(rec, dict)]
+    if not dicts:
+        return 0.0
+    failed = sum(1 for rec in dicts if not rec.get("ok"))
+    return round(failed * 100.0 / len(dicts), 1)
+
+
 if __name__ == "__main__":
     main()
 
