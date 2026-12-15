@@ -1041,6 +1041,25 @@ def shard_summary_line(shards: list) -> str:
     return f"샤드 {ok}/{len(records)} 측정 완료 · 실패 {failed}건 {causes}"
 
 
+def finding_severity_counts(shards: list) -> dict:
+    """Count findings by severity; malformed records/findings are skipped or 'other'."""
+    counts = {"error": 0, "warn": 0, "info": 0, "other": 0}
+    for rec in shards or []:
+        if not isinstance(rec, dict):
+            continue
+        findings = rec.get("findings")
+        if not isinstance(findings, list):
+            continue
+        for item in findings:
+            if not isinstance(item, dict):
+                counts["other"] += 1
+                continue
+            severity = item.get("severity")
+            key = severity.strip().lower() if isinstance(severity, str) else ""
+            counts[key if key in counts else "other"] += 1
+    return counts
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:

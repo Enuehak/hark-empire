@@ -660,5 +660,31 @@ def dominant_failure_cause(records):
     return (cause, count, count / total)
 
 
+def finding_severity_tally(records):
+    """Tally finding severities across shard records.
+
+    Pure and total: non-dict records/findings and non-list ``findings``
+    are skipped; a missing or unknown severity counts as ``warn``,
+    mirroring ``swarm.finding`` coercion. Never raises on malformed
+    input, so a bad shard record cannot kill the aggregate report.
+    """
+    tally = {"error": 0, "warn": 0, "info": 0, "total": 0}
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        findings = rec.get("findings")
+        if not isinstance(findings, list):
+            continue
+        for item in findings:
+            if not isinstance(item, dict):
+                continue
+            severity = item.get("severity")
+            if severity not in ("error", "warn", "info"):
+                severity = "warn"
+            tally[severity] += 1
+            tally["total"] += 1
+    return tally
+
+
 if __name__ == "__main__":
     main()
