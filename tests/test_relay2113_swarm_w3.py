@@ -59,7 +59,7 @@ def test_curl_phases_bad_output_nonzero_and_exception_become_err(monkeypatch):
     assert got[0] == {"code": "ERR", "error": "curl failed"}
     assert got[1] == {"code": "ERR", "error": "x" * 120}
     assert got[2] == {"code": "ERR", "error": "OSError: boom"}
-    assert sleeps == [0.4, 0.4, 0.4]
+    assert sleeps == [0.4, 0.4]  # spaced between samples, none after the last
 
 
 def test_mask_whitespace_only_unicode_and_inner_spaces():

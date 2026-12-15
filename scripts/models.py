@@ -45,7 +45,7 @@ def main():
         md.append("ERROR: base_url and model inputs are required.")
     with requests.Session() as session:
         for model in models if base else []:
-            md += [f"## {model}", "", "| # | latency ms | prompt tok | completion tok | answer |", "|---|---|---|---|---|---|"]
+            md += [f"## {model}", "", "| # | latency ms | prompt tok | completion tok | answer |", "|---|---|---|---|---|"]
             for i, prompt in enumerate(prompts, 1):
                 messages = ([{"role": "system", "content": TASK}] if TASK else []) + [{"role": "user", "content": prompt}]
                 payload = {"model": model, "messages": messages, "max_tokens": MAX_COMPLETION_TOKENS}
@@ -83,7 +83,8 @@ def main():
                 if stopped:
                     md += ["", "Stopped after HTTP 429: retry limit reached or Retry-After exceeds the retry cap."]
                     break
-            ok = [r for r in data if r["model"] == model and "error" not in r and r.get("http") == 200]
+            ok = [r for r in data if r["model"] == model and "error" not in r
+                  and isinstance(r.get("http"), int) and 200 <= r["http"] < 300]
             if ok:
                 md += ["", f"avg latency (including waits) {sum(r['latency_ms'] for r in ok)//len(ok)} ms over {len(ok)}/{len(prompts)} OK"]
             md.append("")

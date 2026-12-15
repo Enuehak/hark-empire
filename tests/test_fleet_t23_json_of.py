@@ -26,6 +26,10 @@ def candidate(value):
 
 @pytest.fixture
 def panel(tmp_path, monkeypatch):
+    # These tests feed answers from one ordered list and check that each later author sees
+    # the earlier rejections, which is the sequential mode. Parallel drafting (the default)
+    # is covered in tests/test_parallel_drafts.py.
+    monkeypatch.setattr(code, "DRAFT_WORKERS", 1)
     monkeypatch.setattr(code, "ROOT", tmp_path)
     monkeypatch.setattr(code, "OUT", tmp_path)
     monkeypatch.setattr(code, "UI_REPORT", "")

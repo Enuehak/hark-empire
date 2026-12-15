@@ -211,8 +211,8 @@ class FakeSh:
         self.pip_out = pip_out or '{"dependencies": []}'
         self.npm_out = npm_out or '{"metadata": {"vulnerabilities": {"high": 1}}}'
 
-    def __call__(self, cmd, cwd=None, log=None, timeout=900):
-        self.calls.append({"cmd": cmd, "cwd": cwd, "log": log})
+    def __call__(self, cmd, cwd=None, log=None, timeout=900, untrusted=False):
+        self.calls.append({"cmd": cmd, "cwd": cwd, "log": log, "untrusted": untrusted})
         if cmd.startswith("git clone"):
             return (1, 0, "fatal: could not read") if self.fail_clone else (0, 0, "")
         if cmd.startswith("pip-audit"):
@@ -264,7 +264,7 @@ def test_clone_failure_returns_error_and_skips_the_rest(monkeypatch):
     monkeypatch.setattr(ops, "sh", shim)
     r = ops.repo_scan("https://github.com/one/private-app")
     assert r == {"target": "https://github.com/one/private-app",
-                 "error": "clone failed (private repo needs EMPIRE_PAT secret)"}
+                 "error": "clone failed: fatal: could not read (a private repo needs the EMPIRE_PAT secret)"}
     assert not any(c["cmd"].startswith("gitleaks") for c in shim.calls)
 
 
@@ -587,10 +587,10 @@ def test_repo_scan_replaces_a_stale_clone_from_an_earlier_run(monkeypatch):
     stale.mkdir(parents=True, exist_ok=True)
     (stale / "old.txt").write_text("left over")
     seen = []
-    monkeypatch.setattr(ops, "sh", lambda cmd, **kw: (seen.append(stale.exists()), (1, 0, ""))[1])
+    monkeypatch.setattr(ops, "sh", lambda cmd, **kw: (seen.append(cmd), (1, 0, ""))[1])
     try:
         ops.repo_scan(target)
-        assert seen == [False]
+        assert seen and str(stale) != seen[0].split()[-1]  # fresh mkdtemp, stale dir not reused
     finally:
         import shutil
 
