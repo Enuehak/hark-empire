@@ -639,7 +639,7 @@ def main():
                     + "\n".join(f"- {i}" for i in todo[:14])
                     + "\n\nProduce the minimal, safe patch that resolves the work list. "
                     + SCHEMA)
-        feedback = ""
+        feedback = failed_checks = ""
         rejected = {}
         for attempt in range(3):
             final, problems = select_patch(panel, judges, question + feedback, calls, attempt)
@@ -647,7 +647,9 @@ def main():
                 patch_report["gate"] = problems
                 patch_report["attempts"].append({"attempt": attempt + 1, "gate": problems,
                                                  "verified": False})
-                feedback = "\nRejected. Correct these errors:\n" + "\n".join(problems)
+                # Keep the last failed-check report: a round lost to a malformed draft
+                # must not erase the reason the previous patch was rejected.
+                feedback = failed_checks + "\nRejected. Correct these errors:\n" + "\n".join(problems)
                 continue
             cand = final["patch"]
             digest = patch_guard.patch_digest({f["path"]: f["content"] for f in cand["files"]})
@@ -692,6 +694,7 @@ def main():
             feedback = ("\nRejected. Correct the failed checks in this previous proposal:\n"
                         + json.dumps(final["proposal"], ensure_ascii=False)[:4000]
                         + "\n" + failure[:4000] + "\nReturn a corrected patch in the same schema.")
+            failed_checks = feedback
             if any(r["rc"] == 1 and r["name"] in ("syntax", "ruff_changed", "unit_tests", "patch_tests")
                    for r in ver["results"]):
                 rejected[digest] = feedback
@@ -728,8 +731,11 @@ def main():
     (OUT / "code-result.md").write_text(md)
     step = os.environ.get("GITHUB_STEP_SUMMARY")
     if step:
-        with open(step, "a") as f:
-            f.write(md)
+        try:
+            with open(step, "a") as f:
+                f.write(md)
+        except OSError as exc:  # the report files above are already written
+            print(f"[warn] job summary not written: {type(exc).__name__}")
     print(md)
 
 

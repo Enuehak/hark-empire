@@ -173,3 +173,26 @@ def test_nested_task_module_is_available_to_models(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_CONTEXT_BUDGET", "invalid")
     assert "return 42" in code.context()
     assert "scripts/hark_tasks/background.py" in code.repo_map()["modules"]
+
+
+def test_failed_check_feedback_survives_a_round_lost_to_malformed_drafts(panel, monkeypatch):
+    def verify(files):
+        passed = files[0]["content"] == "fixed"
+        return {"ok": passed, "files": ["docs/demo.md"], "results": [
+            {"name": "pytest", "rc": 0 if passed else 1, "out": "expected fixed"}]}
+
+    monkeypatch.setattr(code, "apply_and_verify", verify)
+    prompts, report = panel([candidate("bad")] * 2 + [None] * 2 + [candidate("fixed")] * 2)
+    assert [attempt["verified"] for attempt in report["patch"]["attempts"]] == [False, False, True]
+    assert report["patch_ready"]
+    third_round = [prompt for _, _, prompt in prompts[4:]]
+    assert len(third_round) == 2
+    assert all("expected fixed" in prompt and "two valid independent drafts required" in prompt
+               for prompt in third_round)
+
+
+def test_unwritable_job_summary_keeps_the_report(panel, tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "missing-dir" / "summary.md"))
+    _, report = panel([None] * 6)
+    assert report["kind"] == "code-agent" and not report["patch_ready"]
+    assert (tmp_path / "code-result.md").is_file()

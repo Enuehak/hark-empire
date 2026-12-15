@@ -459,3 +459,76 @@ def test_shipped_manifest_rows_are_well_formed():
         assert isinstance(entry["path"], str) and entry["path"].startswith(("/", "https://"))
         options, signed = agent_probe.request_options(entry, environ={})
         assert signed is False and set(options) <= {"method", "data", "headers"}
+
+
+# ---------------------------------------------------------------- cycle 13: masking tests
+
+BROKEN = {"path": "scripts/m.py", "content": "def f():\n    return 2\n"}
+MASKS = {
+    "exit": "import os\n\n\ndef test_z():\n    assert os.getpid()\n\n\nos._exit(0)\n",
+    "patch": "import m\n\nm.f = lambda: 1\n\n\ndef test_a():\n    assert m.f() == 1\n",
+}
+
+
+def _mini_repo(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "scripts/m.py").write_text("def f():\n    return 1\n")
+    (tmp_path / "tests/test_m.py").write_text(
+        "import m\n\n\ndef test_f():\n    assert m.f() == 1\n")
+    return tmp_path
+
+
+def _verify(root, entries, run=agent_code.run):
+    suite = [sys.executable, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"]
+    return patch_guard.verify(root, entries, run=run, syntax_check=agent_code.syntax_check,
+                              ruff=[sys.executable, "-c", "pass"], suite=suite, suite_name="unit")
+
+
+@pytest.mark.parametrize("mask", sorted(MASKS))
+def test_patch_tests_cannot_mask_code_that_breaks_the_existing_suite(tmp_path, mask):
+    root = _mini_repo(tmp_path)
+    shipped = {"path": "tests/test_a.py", "content": MASKS[mask]}
+    results = _verify(root, [BROKEN, shipped])
+    assert results[-1]["name"] == "existing_tests" and results[-1]["rc"]
+    assert "assert 2 == 1" in results[-1]["out"]
+    assert "without the patch's tests" in results[-1]["out"]
+    assert (root / "scripts/m.py").read_text() == "def f():\n    return 1\n"
+    assert not (root / "tests/test_a.py").exists()
+
+
+def test_test_only_patch_that_ends_the_process_is_not_evidence(tmp_path):
+    results = _verify(_mini_repo(tmp_path), [{"path": "tests/test_a.py", "content": MASKS["exit"]}])
+    assert results[-1]["rc"] == 1
+    assert "without reporting any passed test" in results[-1]["out"]
+
+
+def test_honest_code_and_test_patch_still_passes_every_stage(tmp_path):
+    good = {"path": "scripts/m.py", "content": "def f():\n    return 1\n\n\ndef g():\n    return 3\n"}
+    test = {"path": "tests/test_g.py",
+            "content": "import m\n\n\ndef test_g():\n    assert m.g() == 3\n"}
+    results = _verify(_mini_repo(tmp_path), [good, test])
+    assert [(r["name"], r["rc"]) for r in results] == [
+        ("syntax", 0), ("ruff_changed", 0), ("unit", 0), ("patch_tests", 0)]
+
+
+@pytest.mark.parametrize(("entries", "suite_runs"), [
+    ([BROKEN], 1),
+    ([{"path": "tests/test_g.py", "content": "def test_g():\n    assert bool(1)\n"}], 1),
+    ([BROKEN, {"path": "tests/test_g.py", "content": "def test_g():\n    assert bool(1)\n"}], 2),
+])
+def test_existing_suite_runs_alone_only_for_mixed_patches(tmp_path, entries, suite_runs):
+    seen = []
+
+    def run(cmd, **kwargs):
+        seen.append((cmd, str(kwargs["cwd"]), kwargs["env"]["REPO_ROOT"]))
+        return {"rc": 0, "out": "1 passed"}
+
+    results = _verify(_mini_repo(tmp_path), entries, run=run)
+    assert all(r["rc"] == 0 for r in results)
+    suites = [call for call in seen if call[0][-3:] == ["-q", "-p", "no:cacheprovider"]
+              and "tests" in call[0]]
+    assert len(suites) == suite_runs
+    assert all(str(cwd) == repo_root for _, cwd, repo_root in seen)
+    if suite_runs == 2:
+        assert suites[0][1] != suites[1][1]  # the bare tree is a separate copy
