@@ -76,3 +76,15 @@ python scripts/agent_code.py                        # 정적분석 + AI 패널
 python scripts/agent_probe.py                       # 27개 프로브
 PUBLISH=false python scripts/agent_aggregate.py     # 보고서만 (PR·큐 없이)
 ```
+
+## 문제 해결
+
+| 증상 | 확인할 것 |
+|---|---|
+| 패치가 PR로 안 열림 | 검증 게이트(문법·pytest·ruff) 중 하나라도 실패하면 PR을 열지 않는다. 집계 리포트의 실패 항목부터 본다 |
+| 패치가 허용 경로 밖이라며 거부됨 | 쓸 수 있는 곳은 `scripts/`·`tests/`·`.github/ci/`·`docs/`·`README.md`뿐. 워크플로 파일은 항상 금지 |
+| 감사 감점이 큐에 안 들어감 | ops-request 종류는 `ui_polish`·`fleet_deep_check`·`stability_perf_audit`·`gate_report` 네 가지뿐 |
+| 서버 반영이 롤백됨 | `matilda_gate` 100/100 미달이면 자동 롤백이 정상 동작이다. 게이트 점수를 먼저 올린다 |
+| 결과가 비어 있음 | 아티팩트 보관 기간(7일)이 지났거나 실행이 중간에 취소됐는지 확인 |
+
+비밀값이 필요한 단계는 시크릿 이름만 문서에 적고, 값은 어디에도 적지 않는다.
