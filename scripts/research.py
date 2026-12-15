@@ -50,13 +50,28 @@ def summarize(text, query, n=6):
 def ddg(query, k=8):
     r = requests.post("https://html.duckduckgo.com/html/", data={"q": query}, headers=UA, timeout=20)
     if r.status_code != 200: raise ValueError(f"search HTTP {r.status_code}")  # 202 = bot challenge, not "0 results"
-    soup = BeautifulSoup(r.text, "html.parser"); out = []
-    for a in soup.select("a.result__a")[:k]:
-        href = a.get("href", "")
-        if "uddg=" in href: href = urllib.parse.unquote(urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg", [href])[0])
+    soup = BeautifulSoup(checked(r).text, "html.parser"); out = []
+    if k <= 0:
+        return out
+    for a in soup.select("a.result__a"):
+        href = a.get("href", "").strip()
+        if not href:
+            continue
+        try:
+            parsed = urllib.parse.urlparse(href)
+            if parsed.path.rstrip("/") == "/l" and parsed.hostname in (None, "duckduckgo.com", "html.duckduckgo.com"):
+                # parse_qs has already decoded the wrapper; preserve escapes in the destination.
+                href = urllib.parse.parse_qs(parsed.query).get("uddg", [""])[0]
+                if not href or not urllib.parse.urlparse(href).hostname:
+                    continue
+        except ValueError:
+            continue  # One malformed URL must not discard the rest of the search.
         snip = a.find_parent(class_="result")
-        snip = snip.select_one(".result__snippet").get_text(" ", strip=True) if snip and snip.select_one(".result__snippet") else ""
-        out.append({"title": a.get_text(" ", strip=True), "url": href, "snippet": snip})
+        snip = snip.select_one(".result__snippet") if snip else None
+        out.append({"title": a.get_text(" ", strip=True), "url": href,
+                    "snippet": snip.get_text(" ", strip=True) if snip else ""})
+        if len(out) >= k:
+            break
     return out
 def main():
     md, data = [], []
