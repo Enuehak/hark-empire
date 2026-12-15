@@ -888,15 +888,23 @@ def median_shard_latency_ms(records):
     do not count as numbers, and malformed input never raises.
     """
     values = []
-    for rec in records or []:
+    try:
+        iterator = iter(records or [])
+    except TypeError:
+        return None
+    for rec in iterator:
         if not isinstance(rec, dict):
             continue
         for key in ("ms", "latency_ms", "duration_ms"):
             value = rec.get(key)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
-            if value >= 0:
+            if value < 0 or value != value or value == float("inf"):
+                continue
+            try:
                 values.append(float(value))
+            except OverflowError:
+                continue
             break
     if not values:
         return None
