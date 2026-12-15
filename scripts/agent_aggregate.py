@@ -912,7 +912,10 @@ def median_shard_latency_ms(records):
     mid = len(values) // 2
     if len(values) % 2:
         return values[mid]
-    return (values[mid - 1] + values[mid]) / 2
+    lower, upper = values[mid - 1], values[mid]
+    total = lower + upper
+    # Keep the usual rounding, but halve first if adding two finite values overflowed.
+    return lower / 2 + upper / 2 if total == float("inf") else total / 2
 
 
 def failure_share_percent(records):
