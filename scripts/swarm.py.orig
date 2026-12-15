@@ -1130,6 +1130,25 @@ def failed_shard_names(shards: list) -> list:
     return sorted(names)
 
 
+def ok_shard_names(shards: list) -> list:
+    """Names of successfully measured shards, in input order.
+
+    Skips non-dict records, failed shards, and records without a
+    non-empty string ``shard`` name. Duplicate names are kept once.
+    """
+    names = []
+    seen = set()
+    for rec in shards or []:
+        if not isinstance(rec, dict) or not rec.get("ok"):
+            continue
+        name = rec.get("shard")
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            continue
+        seen.add(name)
+        names.append(name)
+    return names
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:

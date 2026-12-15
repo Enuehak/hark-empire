@@ -1149,6 +1149,20 @@ def ok_shard_names(shards: list) -> list:
     return names
 
 
+def shard_names_sorted(shards: list) -> list:
+    """Sorted unique shard names; safe on empty/malformed records."""
+    if not isinstance(shards, (list, tuple)):
+        return []
+    names = set()
+    for rec in shards:
+        if not isinstance(rec, dict):
+            continue
+        name = rec.get("shard")
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip())
+    return sorted(names)
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
