@@ -622,6 +622,20 @@ def test_tracked_fixture_source_is_clean_but_pem_body_is_an_error(tmp_path, monk
     assert result["findings"][0]["severity"] == "error"
 
 
+def test_pem_header_with_short_wrapped_body_is_still_an_error(tmp_path, monkeypatch):
+    rel = "key.pem.txt"
+    header = "-----BEGIN RSA " + "PRIVATE KEY-----"
+    body = "\n".join(["QUJDREVGR0hJSg=="] * 3)  # 16-char wrapped lines, 48 total
+    (tmp_path / rel).write_text(header + "\n" + body + "\n-----END RSA PRIVATE KEY-----\n")
+    monkeypatch.setattr(swarm, "ROOT", tmp_path)
+    monkeypatch.setattr(swarm, "OUT", tmp_path / "out")
+    monkeypatch.setattr(swarm.subprocess, "run", lambda *a, **kw: SimpleNamespace(
+        returncode=0, stdout=rel + "\0", stderr=""))
+    result = swarm.shard_secrets("wrapped")
+    assert result["metrics"]["hard"] == 1
+    assert result["findings"][0]["severity"] == "error"
+
+
 def test_shard_secrets_returns_measured_failure_when_git_ls_files_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(swarm, "ROOT", tmp_path)
     monkeypatch.setattr(swarm, "OUT", tmp_path / "out")
