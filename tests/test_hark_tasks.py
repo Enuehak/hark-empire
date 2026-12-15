@@ -513,3 +513,119 @@ def test_t1x_main_requires_both_arguments(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         scheduler.main()
     assert exc.value.code == 2
+
+
+# ───────────── ReminderQueue 경계 테스트 (T1) ─────────────
+def test_reminder_queue_due_boundary_is_inclusive_and_ordered():
+    from hark_tasks.reminder_queue import ReminderQueue
+
+    queue = ReminderQueue()
+    queue.push("늦은 것", 30.0)
+    queue.push("같은 시각 먼저", 10.0)
+    queue.push("같은 시각 나중", 10.0)
+    assert queue.peek() == (10.0, "같은 시각 먼저")
+    assert queue.pop_due(9.999) == []
+    assert queue.pop_due(10.0) == ["같은 시각 먼저", "같은 시각 나중"]
+    assert len(queue) == 1
+    assert queue.pop_due(30.0) == ["늦은 것"]
+    assert queue.peek() is None and queue.pop_due(1e9) == []
+
+
+def test_reminder_queue_capacity_boundary_and_cancel_frees_a_slot():
+    from hark_tasks.reminder_queue import ReminderQueue
+
+    queue = ReminderQueue(capacity=2)
+    first = queue.push("하나", 1.0)
+    queue.push("둘", 2.0)
+    with pytest.raises(RuntimeError, match="full"):
+        queue.push("셋", 3.0)
+    assert queue.cancel(first) is True
+    assert queue.cancel(first) is False
+    assert queue.cancel(9999) is False
+    queue.push("셋", 3.0)
+    assert queue.pop_due(3.0) == ["둘", "셋"]
+
+
+@pytest.mark.parametrize("capacity", [0, -1, 1.5, "2", True, None])
+def test_reminder_queue_rejects_invalid_capacity(capacity):
+    from hark_tasks.reminder_queue import ReminderQueue
+
+    with pytest.raises(ValueError, match="capacity"):
+        ReminderQueue(capacity=capacity)
+
+
+@pytest.mark.parametrize(
+    "text,due_at",
+    [("", 1.0), ("   ", 1.0), (None, 1.0), (5, 1.0),
+     ("x", float("nan")), ("x", float("inf")), ("x", "1"), ("x", True), ("x", None)],
+)
+def test_reminder_queue_rejects_invalid_reminders_without_queueing(text, due_at):
+    from hark_tasks.reminder_queue import ReminderQueue
+
+    queue = ReminderQueue()
+    with pytest.raises(ValueError):
+        queue.push(text, due_at)
+    assert len(queue) == 0 and queue.peek() is None
+
+
+@pytest.mark.parametrize("now", [float("nan"), float("inf"), "10", True, None])
+def test_reminder_queue_pop_due_rejects_invalid_now(now):
+    from hark_tasks.reminder_queue import ReminderQueue
+
+    queue = ReminderQueue()
+    queue.push("유지", 1.0)
+    with pytest.raises(ValueError, match="now"):
+        queue.pop_due(now)
+    assert len(queue) == 1
+
+# --- timefmt (pure duration/deadline formatting) ---
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from hark_tasks.timefmt import format_deadline, format_duration  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (0, "0초"),
+        (0.9, "0초"),
+        (45, "45초"),
+        (60, "1분"),
+        (125, "2분 5초"),
+        (3600, "1시간"),
+        (3725, "1시간 2분 5초"),
+        (90061, "1일 1시간 1분 1초"),
+        (172800, "2일"),
+    ],
+)
+def test_format_duration_units(seconds, expected):
+    assert format_duration(seconds) == expected
+
+
+@pytest.mark.parametrize("bad", [-1, float("inf"), float("nan")])
+def test_format_duration_rejects_negative_and_non_finite(bad):
+    with pytest.raises(ValueError):
+        format_duration(bad)
+
+
+@pytest.mark.parametrize("bad", ["60", None, True, [60]])
+def test_format_duration_rejects_non_numbers(bad):
+    with pytest.raises(TypeError):
+        format_duration(bad)
+
+
+def test_format_deadline_before_at_and_after():
+    now = datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc)
+    assert format_deadline(now + timedelta(days=2, hours=3), now) == "남은 시간: 2일 3시간"
+    assert format_deadline(now, now) == "지금 마감"
+    assert format_deadline(now - timedelta(minutes=90), now) == "마감 지남: 1시간 30분 초과"
+
+
+def test_format_deadline_naive_pair_and_mismatch():
+    now = datetime(2026, 12, 15, 18, 0)
+    assert format_deadline(now + timedelta(seconds=30), now) == "남은 시간: 30초"
+    aware = now.replace(tzinfo=timezone.utc)
+    with pytest.raises(ValueError):
+        format_deadline(aware, now)
+    with pytest.raises(TypeError):
+        format_deadline("2026-12-15", now)
