@@ -303,6 +303,18 @@ def verification_copy(root, entries):
         yield work
 
 
+_PYTEST_SUMMARY = re.compile(r"\b[1-9]\d* passed\b")
+
+
+def _summarised(result, cmd):
+    """A pytest run that exits 0 without reporting a passed test did not finish honestly."""
+    if (not result["rc"] and "pytest" in cmd and isinstance(result.get("out"), str)
+            and not _PYTEST_SUMMARY.search(result["out"])):
+        result["rc"] = 1
+        result["out"] += "\nThe test run ended without reporting any passed test."
+    return result
+
+
 def verify(root, entries, *, run, syntax_check, ruff, suite, suite_name):
     """Run both agents' checks against the same candidate. Never narrow a failed suite."""
     paths = [entry["path"] for entry in entries]
@@ -322,6 +334,18 @@ def verify(root, entries, *, run, syntax_check, ruff, suite, suite_name):
                     **options)})
             if any(result["rc"] for result in results):
                 return results
+            code = [entry for entry in entries if not entry["path"].startswith("tests/")]
+            if code and len(code) < len(entries):
+                # A patch's own tests can mask the code they ship with (patch the module
+                # at import, end the process early), so the code faces the old suite alone.
+                with verification_copy(root, code) as bare:
+                    alone = run(suite, **{**options, "cwd": bare, "env": {
+                        **env, "REPO_ROOT": str(bare), "OUT_DIR": str(bare / "out")}},
+                                timeout=900)
+                if alone["rc"]:
+                    alone["out"] += "\nThe existing tests must pass without the patch's tests."
+                    results.append({"name": "existing_tests", **alone})
+                    return results
             results.append({"name": suite_name, **run(suite, **options, timeout=900)})
             tests = [p for p in python_paths if p.startswith("tests/")
                      and Path(p).name.startswith("test_")]
@@ -333,7 +357,7 @@ def verify(root, entries, *, run, syntax_check, ruff, suite, suite_name):
                         r"\b[1-9]\d* (skipped|xfailed|xpassed|deselected)\b", focused["out"]):
                     focused["rc"] = 1
                     focused["out"] += "\nChanged tests must run and pass without skips or xfails."
-                results.append({"name": "patch_tests", **focused})
+                results.append(_summarised({"name": "patch_tests", **focused}, ["pytest"]))
     except (OSError, ValueError, RuntimeError) as exc:
         results.append({"name": "verification", "rc": 1, "out": str(exc)})
     return results
