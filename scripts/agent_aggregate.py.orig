@@ -92,8 +92,9 @@ def run(cmd, cwd=ROOT, timeout=600, env=None, isolated=False):
     base = {**os.environ, "PYTHONPATH": os.pathsep.join(
         ["scripts", os.environ.get("PYTHONPATH", "")]).strip(os.pathsep)}
     try:
-        p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, check=False, capture_output=True,
-                           text=True, timeout=timeout, env=env if isolated else {**base, **(env or {})})
+        p = patch_guard.run_group(
+            cmd, shell=isinstance(cmd, str), cwd=cwd, timeout=timeout,
+            env=env if isolated else {**base, **(env or {})})
         return {"rc": p.returncode, "out": (p.stdout + p.stderr)[-4000:],
                 "ms": int((time.monotonic() - t0) * 1000)}
     except Exception as e:  # noqa: BLE001
@@ -682,6 +683,20 @@ def finding_severity_tally(records):
     return tally
 
 
+def failure_cause_top_1840(records):
+    """Most frequent shard failure cause as ``(cause, count)``.
+
+    Ties keep the timeout/network/selector/other order of
+    ``failure_cause_counts``; returns ``(None, 0)`` when nothing failed.
+    Pure and total: malformed records are ignored by the counter.
+    """
+    counts = failure_cause_counts(records)
+    cause, count = max(counts.items(), key=lambda item: item[1])
+    if not count:
+        return (None, 0)
+    return (cause, count)
+
+
 if __name__ == "__main__":
     main()
 
@@ -723,3 +738,28 @@ def failure_cause_summary(records):
         return []
     ranked = sorted(counts.items(), key=lambda item: -item[1])
     return [(cause, count, count / total) for cause, count in ranked if count]
+
+
+def shard_outcome_headline(records):
+    """One-line aggregate headline data for shard records.
+
+    Pure and total: only a list/tuple of records is read (anything else,
+    including ``None``, a dict, a string or a number, yields the empty
+    headline); non-dict rows and rows whose ``ok`` is not a bool count
+    as ``unknown`` so malformed shards stay visible. ``pass_rate`` is
+    ok/total, or 0.0 when there are no records. Never raises.
+    """
+    headline = {"total": 0, "ok": 0, "failed": 0, "unknown": 0, "pass_rate": 0.0}
+    if not isinstance(records, (list, tuple)):
+        return headline
+    for rec in records:
+        headline["total"] += 1
+        if isinstance(rec, dict) and rec.get("ok") is True:
+            headline["ok"] += 1
+        elif isinstance(rec, dict) and rec.get("ok") is False:
+            headline["failed"] += 1
+        else:
+            headline["unknown"] += 1
+    if headline["total"]:
+        headline["pass_rate"] = headline["ok"] / headline["total"]
+    return headline
