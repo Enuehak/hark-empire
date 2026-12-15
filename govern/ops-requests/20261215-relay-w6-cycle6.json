@@ -1,0 +1,33 @@
+{
+ "actions": [
+  {
+   "items": [
+    {
+     "detail": "docs/audit/20261215-relay-followup.md에 모든 패치가 업로드 pending이며 PR 병합 확인 전 해결로 바꾸지 않는다고 기록됨",
+     "item": "pending 패치 착지 미확인"
+    }
+   ],
+   "kind": "gate_report",
+   "prompt": "업로드 pending 패치마다 upload id와 대상 태스크를 대조해 자동 검증·PR 병합 여부를 확인하세요. 병합 확인 전에는 어떤 항목도 해결·착지 완료로 표시하지 말고, 같은 변경을 중복 제출하지 마세요. 비밀값 금지, allowed_paths 준수.",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "title": "[감사] pending 패치 착지 확인·중복 제출 방지"
+  },
+  {
+   "items": [
+    {
+     "detail": "README 로컬 검증 명령과 릴레이 게이트가 --ignore=tests/test_e2e.py로 e2e를 제외함",
+     "item": "e2e 검증 제외"
+    }
+   ],
+   "kind": "stability_perf_audit",
+   "prompt": "릴레이 검증 명령이 tests/test_e2e.py를 제외하므로, e2e가 검증하는 범위와 제외 사유를 수치·목록으로 남기고 별도 실행 가능 여부를 확인하세요. 제외된 테스트를 통과한 것으로 보고하지 마세요.",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "title": "[감사] e2e 테스트 제외 범위 명시·별도 검증"
+  }
+ ],
+ "generated": "2026-12-15",
+ "source": "relay-audit-followup",
+ "version": 1
+}
