@@ -80,6 +80,14 @@ def http_post(url, payload, headers, timeout=90, attempts=3, pause=1.0):
         headers = dict(headers) if headers else {}
     except (TypeError, ValueError):
         headers = {}
+    # 문자열이 아닌 키(int·None)는 Request 가 capitalize() 에서 AttributeError 로
+    # 죽고, CR/LF 가 든 키·값은 헤더 인젝션이 된다. 그런 항목만 버리고 나머지는
+    # 살리며, 값은 문자열로 맞춰 실제 전송 단계에서 터지지 않게 한다.
+    headers = {k: str(v) for k, v in headers.items()
+               if isinstance(k, str) and k.strip() and ":" not in k
+               and "\r" not in k and "\n" not in k
+               and isinstance(v, (str, int, float))
+               and "\r" not in str(v) and "\n" not in str(v)}
     try:
         attempts = int(attempts)
     except (TypeError, ValueError, OverflowError):
