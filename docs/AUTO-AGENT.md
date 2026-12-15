@@ -112,3 +112,24 @@ PUBLISH=false python scripts/agent_aggregate.py     # 보고서만 (PR·큐 없�
 - 워커 패치는 태스크별로 병합한 뒤 전체 pytest와 ruff를 다시 돌리고 나서 제출합니다.
 - 업로드 응답이 `pending`이면 착지 완료가 아닙니다. 서버 격리 검증과 PR 확인 후에만 완료라고 말합니다.
 - `.github/` 경로는 업로드가 차단되므로 체크리스트류 문서는 `scripts/` 주석이나 `docs/`로 옮겨 제출합니다.
+
+## 릴레이 워커 검증 절차 (2010)
+
+릴레이 워커는 패치를 제출하기 전에 아래 순서로 자기 작업 폴더에서 검증합니다.
+
+1. 허용 경로(`allowed_paths`) 안에서만 Add-Only로 추가하고, 기존 줄은 수정하지 않습니다.
+2. 비밀값은 패치·문서·로그 어디에도 적지 않고, 필요하면 이름만 언급합니다.
+3. 전체 테스트를 실행해 기준선과 비교합니다.
+
+   ```
+   PYTHONPATH=scripts ~/workspace/tools/venv/bin/python -m pytest tests -q --ignore=tests/test_e2e.py
+   ```
+
+4. 문법 오류와 미정의 이름을 검사합니다.
+
+   ```
+   ~/workspace/tools/venv/bin/ruff check --isolated --select E9,F63,F7,F82 scripts tests
+   ```
+
+5. 두 검사가 모두 통과한 뒤에만 커밋하고 패치를 만듭니다. 하나라도 실패하면 제출하지 않고 실패 내용을 체크포인트에 기록합니다.
+6. 업로드 응답이 `pending`이면 착지 완료가 아니므로, 서버 검증과 PR 확인 전까지 완료라고 말하지 않습니다.
