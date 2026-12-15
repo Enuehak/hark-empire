@@ -1306,3 +1306,14 @@ def shard_ok_ratio(shards) -> float:
         return 0.0
     ok = sum(1 for item in items if isinstance(item, dict) and item.get("ok") is True)
     return ok / len(items)
+
+
+def count_shards_by_kind(shards) -> dict:
+    """샤드 목록을 kind 별 개수로 센다. kind 없는 항목·비정상 항목은 'unknown' 으로 센다."""
+    items = list(shards) if isinstance(shards, (list, tuple)) else []
+    counts: dict = {}
+    for item in items:
+        kind = item.get("kind") if isinstance(item, dict) else None
+        key = kind.strip() if isinstance(kind, str) and kind.strip() else "unknown"
+        counts[key] = counts.get(key, 0) + 1
+    return counts

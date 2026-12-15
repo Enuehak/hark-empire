@@ -706,3 +706,20 @@ def surface_status_counts(records):
         else:
             counts["unknown"] += 1
     return counts
+
+
+def failure_cause_summary(records):
+    """Non-zero failure causes as ``[(cause, count, share), ...]``.
+
+    Pure and total: malformed records are handled by
+    ``failure_cause_counts``; returns ``[]`` when there are no failures.
+    Sorted by count descending, ties keep the counts order (timeout,
+    network, selector, other); each ``share`` is count/total in (0, 1],
+    so the report can list every cause without recomputing shares.
+    """
+    counts = failure_cause_counts(records)
+    total = sum(counts.values())
+    if not total:
+        return []
+    ranked = sorted(counts.items(), key=lambda item: -item[1])
+    return [(cause, count, count / total) for cause, count in ranked if count]
