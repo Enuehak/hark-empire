@@ -1,0 +1,33 @@
+{
+ "version": 1,
+ "source": "relay-audit-followup",
+ "generated": "2026-12-15",
+ "actions": [
+  {
+   "kind": "gate_report",
+   "title": "[감사] pending 패치 착지 여부 재검증",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "prompt": "upload-patch로 제출돼 pending 상태인 패치가 저장소에 실제로 착지했는지 커밋 해시와 파일 존재로 재검증하세요. pending인 패치는 착지 완료로 표시하지 말고, 미착지면 pending으로 그대로 보고하세요. 비밀값 금지, allowed_paths 준수.",
+   "items": [
+    {
+     "item": "pending 패치 착지 여부 미확인",
+     "detail": "제출 영수증만으로는 착지를 증명할 수 없음, 저장소 기준 재확인 필요"
+    }
+   ]
+  },
+  {
+   "kind": "stability_perf_audit",
+   "title": "[감사] pending 패치 재적용·테스트 재실행",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "prompt": "pending 패치를 깨끗한 복사본에 재적용해 충돌 없이 적용되는지 확인하고, PYTHONPATH=scripts pytest tests -q --ignore=tests/test_e2e.py와 ruff --isolated --select E9,F63,F7,F82를 다시 실행해 통과 수치를 새로 측정해 남기세요. 이전 수치를 재사용하지 마세요.",
+   "items": [
+    {
+     "item": "pending 패치 재적용·재실행 수치 없음",
+     "detail": "상위 브랜치가 바뀌면 패치가 충돌하거나 테스트 수치가 달라질 수 있음"
+    }
+   ]
+  }
+ ]
+}
