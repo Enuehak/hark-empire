@@ -134,6 +134,29 @@ def touch_target_ok(width, height, min_px=44):
     return w >= minimum and h >= minimum
 
 
+def rect_offscreen(rect, viewport_width, viewport_height, margin=0):
+    """Return True when *rect* extends beyond the viewport by over *margin* px.
+
+    *rect* uses the browser ``getBoundingClientRect`` shape (``x``/``y`` plus
+    ``right``/``bottom``). Missing, non-numeric, or inverted values count as
+    offscreen so a UI audit fails closed instead of silently passing.
+    """
+    try:
+        x = float(rect["x"])
+        y = float(rect["y"])
+        right = float(rect["right"])
+        bottom = float(rect["bottom"])
+        width = float(viewport_width)
+        height = float(viewport_height)
+        tolerance = max(0.0, float(margin))
+    except (KeyError, TypeError, ValueError):
+        return True
+    if width <= 0 or height <= 0 or right < x or bottom < y:
+        return True
+    return (x < -tolerance or y < -tolerance
+            or right > width + tolerance or bottom > height + tolerance)
+
+
 def http(path, timeout=25):
     req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
     t0 = time.monotonic()
