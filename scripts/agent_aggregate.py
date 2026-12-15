@@ -586,9 +586,9 @@ def main():
             f"- {d['item']} ({d['votes'] if 'votes' in d else '?'}) — {d['fix']}" 
             for d in audit_r["deductions"][:6]]
     if ui_issues:
-        lines += ["", "## 라이브 UI 이슈", ""] + [f"- {i}" for i in ui_issues[:12]]
+        lines += ["", "## 라이브 UI 이슈", ""] + capped_lines(ui_issues, cap=12)
     if static_findings:
-        lines += ["", "## 저장소 코드 이슈", ""] + [f"- {i[:300]}" for i in static_findings[:8]]
+        lines += ["", "## 저장소 코드 이슈", ""] + capped_lines([i[:300] for i in static_findings], cap=8)
     if report["probe"].get("down"):
         lines += ["", "## 닿지 않은 엔드포인트", ""] + [f"- {d}" for d in report["probe"]["down"][:12]]
     lines += ["", f"_총 소요 {time.monotonic() - t0:.0f}s (aggregate). 상세 JSON: artifact "
