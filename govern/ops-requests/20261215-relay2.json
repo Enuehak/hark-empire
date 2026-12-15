@@ -1,0 +1,33 @@
+{
+ "version": 1,
+ "source": "relay-audit-followup",
+ "generated": "2026-12-15",
+ "actions": [
+  {
+   "kind": "ui_polish",
+   "title": "[감사] UI 모바일 겹침·접근성 실측",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "prompt": "뷰포트 3종(360·768·1440)에서 겹침과 44px 미만 터치타깃을 실측해 위반 목록을 남기세요. 실측 없이 해결로 표시하지 마세요.",
+   "items": [
+    {
+     "item": "UI 모바일 겹침·접근성 미확인",
+     "detail": "2026-12-15 릴레이 사이클에서 실측 안 함"
+    }
+   ]
+  },
+  {
+   "kind": "stability_perf_audit",
+   "title": "[감사] 테스트 커버리지 % 재측정",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "prompt": "대표 모듈(swarm·agent_aggregate·model_rate_limit·ops) 커버리지를 재측정해 수치로 남기세요. 추정 % 금지.",
+   "items": [
+    {
+     "item": "커버리지 % 미측정",
+     "detail": "로컬 76 passed까지 실측, 커버리지 %는 미측정"
+    }
+   ]
+  }
+ ]
+}
