@@ -100,3 +100,30 @@ if __name__ == "__main__":
 def ok_model_names_1838(rows):
     """Sorted unique model names with at least one HTTP 200 row and no error."""
     return sorted({str(r["model"]) for r in (rows or []) if isinstance(r, dict) and r.get("http") == 200 and "error" not in r and r.get("model")})
+
+
+def pick_fallback_model_2005(models, failed=None, preferred=None):
+    """Pick the next usable model: preferred first, else first non-failed.
+
+    Pure helper: blanks and non-strings are ignored, names are stripped,
+    duplicates keep only their first position, and ``failed`` names are
+    skipped (compared after stripping). Returns ``None`` when no model
+    remains, so callers can stop instead of retrying a dead model.
+    """
+    failed_set = {str(name).strip() for name in (failed or []) if isinstance(name, str) and name.strip()}
+    seen, candidates = set(), []
+    for name in models or []:
+        if not isinstance(name, str):
+            continue
+        name = name.strip()
+        if name and name not in seen:
+            seen.add(name)
+            candidates.append(name)
+    if isinstance(preferred, str):
+        preferred = preferred.strip()
+        if preferred and preferred in seen and preferred not in failed_set:
+            return preferred
+    for name in candidates:
+        if name not in failed_set:
+            return name
+    return None
