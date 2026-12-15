@@ -12,7 +12,7 @@ same inputs always produce the same string and tests need no mocking.
 import math
 from datetime import datetime, timedelta
 
-__all__ = ["format_duration", "format_deadline"]
+__all__ = ["format_deadline", "format_duration"]
 
 _UNITS = ((86400, "일"), (3600, "시간"), (60, "분"), (1, "초"))
 

@@ -6,14 +6,14 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import socket
 import ssl
 import statistics
-import subprocess
 import time
 import urllib.parse
 
-from common import OUT, TARGETS, finish
+from common import OUT, TARGETS, finish, run_command
 
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True)
 UTC = datetime.timezone(datetime.timedelta(0))  # Also works on Python 3.10.
@@ -54,7 +54,8 @@ def tls_line(res):
 def parse_pip_audit(out):
     """pip-audit JSON 출력 → {vulns, packages, parsed}. 깨진 출력은 parsed=False 로 드러낸다(조용히 0건으로 세지 않음)."""
     try:
-        deps = json.loads(out[out.find("{"):]).get("dependencies", [])
+        # raw_decode: pip-audit 의 stderr 요약("No known vulnerabilities found")이 뒤에 붙어도 읽는다.
+        deps = json.JSONDecoder().raw_decode(out[out.index("{"):])[0].get("dependencies", [])
         return {"vulns": sum(len(d.get("vulns", [])) for d in deps), "packages": len(deps), "parsed": True}
     except (AttributeError, ValueError, TypeError):
         return {"vulns": 0, "packages": 0, "parsed": False}
@@ -63,7 +64,7 @@ def parse_pip_audit(out):
 def parse_npm_audit(out):
     """npm audit --json 출력 → {counts: {심각도: 건수}, parsed}. metadata 가 없거나 JSON 이 깨지면 parsed=False."""
     try:
-        meta = json.loads(out).get("metadata", {}).get("vulnerabilities")
+        meta = json.JSONDecoder().raw_decode(out[out.index("{"):])[0].get("metadata", {}).get("vulnerabilities")
         if not isinstance(meta, dict):
             return {"counts": {}, "parsed": False}
         return {"counts": {k: v for k, v in meta.items() if isinstance(v, int) and not isinstance(v, bool)}, "parsed": True}
@@ -71,14 +72,13 @@ def parse_npm_audit(out):
         return {"counts": {}, "parsed": False}
 def sh(cmd, cwd=None, log=None, timeout=900):
     t0 = time.time()
-    try: p = subprocess.run(cmd, shell=True, cwd=cwd, check=False, capture_output=True, text=True, timeout=timeout); rc, out = p.returncode, p.stdout + p.stderr
-    except subprocess.TimeoutExpired: rc, out = 124, "timeout"
+    rc, out = run_command(cmd, cwd=cwd, timeout=timeout)  # 그룹 단위 타임아웃 + 토큰 가림
     if log: (LOGS / log).write_text(out[-200000:])
     return rc, int(time.time() - t0), out
 def http_check(url, n=5):
     samples, codes = [], []
     for _ in range(n):
-        rc, _, out = sh(f"curl -sS -o /dev/null -m 20 -w '%{{http_code}} %{{time_namelookup}} %{{time_connect}} %{{time_appconnect}} %{{time_starttransfer}} %{{time_total}}' '{url}'", timeout=30)
+        rc, _, out = sh(f"curl -sS -o /dev/null -m 20 -w '%{{http_code}} %{{time_namelookup}} %{{time_connect}} %{{time_appconnect}} %{{time_starttransfer}} %{{time_total}}' {shlex.quote(url)}", timeout=30)
         parts = out.split()
         if rc == 0 and len(parts) == 6:
             codes.append(parts[0]); samples.append({k: float(v) * 1000 for k, v in zip(["dns", "connect", "tls", "ttfb", "total"], parts[1:])})
@@ -108,10 +108,10 @@ def repo_scan(t):
         repo, _, br = t.partition("#"); name = f"{re.sub(r'[^a-zA-Z0-9]+', '_', repo.split('/')[-1])[:40]}-{tag}"; d = f"/tmp/{name}"
         tok = os.environ.get("EMPIRE_PAT", "")
         url = repo.replace("https://", f"https://x-access-token:{tok}@") if tok and "github.com" in repo else repo
-        rc, _, _ = sh(f"git clone {'-b ' + br if br else ''} '{url}' {d}", log=f"{name}_clone.log", timeout=300)
+        rc, _, _ = sh(f"git clone {'-b ' + shlex.quote(br) if br else ''} {shlex.quote(url)} {d}", log=f"{name}_clone.log", timeout=300)
         if rc: return {"target": t, "error": "clone failed (private repo needs EMPIRE_PAT secret)"}
     r = {"target": t}; P = pathlib.Path(d)
-    rc, s, out = sh(f"gitleaks detect --source {d} --redact --no-banner --report-format json --report-path {LOGS}/{name}_gitleaks.json", log=f"{name}_gitleaks.log", timeout=600)
+    rc, s, out = sh(f"gitleaks detect --source {shlex.quote(str(d))} --redact --no-banner --report-format json --report-path {LOGS}/{name}_gitleaks.json", log=f"{name}_gitleaks.log", timeout=600)
     try: r["gitleaks_findings"] = len(json.loads(pathlib.Path(f"{LOGS}/{name}_gitleaks.json").read_text() or "[]"))
     except (OSError, ValueError, TypeError): r["gitleaks_findings"] = None
     r["gitleaks_rc"] = rc
@@ -119,7 +119,7 @@ def repo_scan(t):
     if reqs or (P / "pyproject.toml").exists():
         vulns = 0; unparsed = 0
         for i, q in enumerate(reqs or [str(P)]):
-            arg = f"-r {q}" if q.endswith(".txt") else q
+            arg = f"-r {shlex.quote(q)}" if q.endswith(".txt") else shlex.quote(q)
             # 파일마다 로그를 따로 남긴다 — 예전에는 자릿수(len(str(vulns)))가 같아 서로 덮어썼다.
             rc, _, out = sh(f"pip-audit {arg} -f json --progress-spinner off", log=f"{name}_pip_audit_{i}.log", timeout=600)
             pa = parse_pip_audit(out); vulns += pa["vulns"]; unparsed += 0 if pa["parsed"] else 1
@@ -136,7 +136,7 @@ def repo_scan(t):
         r["npm_audit"] = tot
     dfs = [x for x in P.rglob("Dockerfile") if "node_modules" not in str(x)][:2]
     for i, df in enumerate(dfs):
-        rc, s, _ = sh(f"docker build -q -f {df} -t empire-test-{tag}-{i} {df.parent}", log=f"{name}_docker_{i}.log", timeout=1500)
+        rc, s, _ = sh(f"docker build -q -f {shlex.quote(str(df))} -t empire-test-{tag}-{i} {shlex.quote(str(df.parent))}", log=f"{name}_docker_{i}.log", timeout=1500)
         r.setdefault("docker_build", []).append({"dockerfile": str(df.relative_to(P)), "ok": rc == 0, "secs": s})
     return r
 def main():

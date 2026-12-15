@@ -591,9 +591,9 @@ def test_reminder_queue_pop_due_rejects_invalid_now(now):
     assert len(queue) == 1
 
 # --- timefmt (pure duration/deadline formatting) ---
-from datetime import datetime, timedelta, timezone  # noqa: E402
+from datetime import UTC, datetime, timedelta
 
-from hark_tasks.timefmt import format_deadline, format_duration  # noqa: E402
+from hark_tasks.timefmt import format_deadline, format_duration
 
 
 @pytest.mark.parametrize(
@@ -627,7 +627,7 @@ def test_format_duration_rejects_non_numbers(bad):
 
 
 def test_format_deadline_before_at_and_after():
-    now = datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
     assert format_deadline(now + timedelta(days=2, hours=3), now) == "남은 시간: 2일 3시간"
     assert format_deadline(now, now) == "지금 마감"
     assert format_deadline(now - timedelta(minutes=90), now) == "마감 지남: 1시간 30분 초과"
@@ -636,7 +636,7 @@ def test_format_deadline_before_at_and_after():
 def test_format_deadline_naive_pair_and_mismatch():
     now = datetime(2026, 12, 15, 18, 0)
     assert format_deadline(now + timedelta(seconds=30), now) == "남은 시간: 30초"
-    aware = now.replace(tzinfo=timezone.utc)
+    aware = now.replace(tzinfo=UTC)
     with pytest.raises(ValueError):
         format_deadline(aware, now)
     with pytest.raises(TypeError):
