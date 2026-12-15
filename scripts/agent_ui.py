@@ -157,6 +157,19 @@ def rect_offscreen(rect, viewport_width, viewport_height, margin=0):
             or right > width + tolerance or bottom > height + tolerance)
 
 
+def missing_screenshot_names(existing, labels, tags):
+    """Expected ``<slug>-<tag>.png`` shot names not present in ``existing``.
+
+    ``existing`` is an iterable of file names already on disk; ``labels`` and
+    ``tags`` are the page labels and viewport tags a run should have shot.
+    Returns the missing names sorted, with duplicates removed.
+    """
+    have = {str(name) for name in existing or []}
+    want = {f"{slug(str(label))}-{tag}.png"
+            for label in labels or [] for tag in tags or []}
+    return sorted(want - have)
+
+
 def http(path, timeout=25):
     req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
     t0 = time.monotonic()
