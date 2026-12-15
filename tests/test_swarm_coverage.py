@@ -595,7 +595,7 @@ def test_shard_secrets_scans_synthetic_files_and_skips_binary_or_large_files(tmp
 
     assert rec["ok"] is True
     assert rec["metrics"]["files_scanned"] == 4
-    assert rec["metrics"]["hard"] == 2
+    assert rec["metrics"]["hard"] == 1  # the header-only private.pem is no longer a hard hit; it stays in risky_paths
     assert rec["metrics"]["soft"] == 2
     assert rec["metrics"]["risky_paths"] == 2
     assert rec["metrics"]["secret_refs_in_workflows"] == 1
@@ -967,3 +967,84 @@ def test_mask_short_value():
 
 def test_mask_exact_eight_chars():
     assert swarm.mask("12345678") == "…"
+
+
+
+# ── T9: PEM header fixtures are not leaked keys; a real key body still is ──────────────────
+PEM_HEADER = "-----BEGIN " + "RSA PRIVATE KEY" + "-----"
+PEM_FOOTER = "-----END " + "RSA PRIVATE KEY" + "-----"
+PEM_BODY = "MIIEowIBAAKCAQEA" + "x7Q2" * 20  # 96 base64 characters
+
+
+def _scan(tmp_path, monkeypatch, files):
+    root = tmp_path / "repo"
+    for relative, text in files.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    monkeypatch.setattr(swarm, "ROOT", root)
+    monkeypatch.setattr(swarm, "OUT", tmp_path / "out")
+    stdout = "\0".join(files) + "\0"
+    monkeypatch.setattr(swarm.subprocess, "run", lambda *_a, **_k: SimpleNamespace(
+        returncode=0, stdout=stdout, stderr=""))
+    return swarm.shard_secrets("secrets")
+
+
+def test_pem_header_inside_a_test_fixture_line_is_not_a_hard_secret(tmp_path, monkeypatch):
+    source = 'def test_x(root):\n    (root / "k.pem").write_text("' + PEM_HEADER + '\\n")\n    assert True\n'
+    rec = _scan(tmp_path, monkeypatch, {"tests/test_fixture.py": source})
+    assert rec["metrics"]["hard"] == 0 and rec["findings"] == []
+
+
+def test_header_only_pem_file_stays_flagged_by_its_path_not_as_a_key(tmp_path, monkeypatch):
+    rec = _scan(tmp_path, monkeypatch, {"private.pem": PEM_HEADER + "\n"})
+    assert rec["metrics"]["hard"] == 0 and rec["metrics"]["risky_paths"] == 1
+    assert [f["item"] for f in rec["findings"]] == ["비밀 파일 추적됨"]
+
+
+def test_pem_with_a_base64_body_is_still_a_hard_secret(tmp_path, monkeypatch):
+    text = PEM_HEADER + "\n" + PEM_BODY[:64] + "\n" + PEM_BODY[64:] + "\n" + PEM_FOOTER + "\n"
+    rec = _scan(tmp_path, monkeypatch, {"config/key.txt": text})
+    assert rec["metrics"]["hard"] == 1
+    assert rec["findings"][0]["severity"] == "error" and "private-key" in rec["findings"][0]["detail"]
+
+
+def test_encrypted_pem_with_header_lines_before_the_body_is_still_found(tmp_path, monkeypatch):
+    text = (PEM_HEADER + "\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n"
+            + PEM_BODY + "\n" + PEM_FOOTER + "\n")
+    assert _scan(tmp_path, monkeypatch, {"k.txt": text})["metrics"]["hard"] == 1
+
+
+def test_one_line_escaped_pem_with_a_body_is_still_found(tmp_path, monkeypatch):
+    text = 'KEY = "' + PEM_HEADER + "\\n" + PEM_BODY + "\\n" + PEM_FOOTER + '"\n'
+    assert _scan(tmp_path, monkeypatch, {"src/settings.py": text})["metrics"]["hard"] == 1
+
+
+def test_header_directly_followed_by_the_footer_is_not_a_key(tmp_path, monkeypatch):
+    text = PEM_HEADER + "\n" + PEM_FOOTER + "\n"
+    assert _scan(tmp_path, monkeypatch, {"docs/example.txt": text})["metrics"]["hard"] == 0
+
+
+def test_header_followed_by_prose_or_at_the_end_of_a_file_is_not_a_key(tmp_path, monkeypatch):
+    files = {"docs/a.md": "Keys start with " + PEM_HEADER + " and then base64 lines.\nNext paragraph here.\n",
+             "docs/b.md": "last line mentions " + PEM_HEADER}
+    assert _scan(tmp_path, monkeypatch, files)["metrics"]["hard"] == 0
+
+
+def test_body_further_than_four_lines_after_the_header_is_not_attributed_to_it(tmp_path, monkeypatch):
+    text = PEM_HEADER + "\na\nb\nc\nd\n" + PEM_BODY + "\n"
+    assert _scan(tmp_path, monkeypatch, {"x.txt": text})["metrics"]["hard"] == 0
+
+
+def test_other_hard_secrets_are_unaffected_by_the_pem_rule(tmp_path, monkeypatch):
+    files = {"a.py": 'token = "ghp_' + "A" * 30 + '"\n', "b.md": PEM_HEADER + "\n"}
+    rec = _scan(tmp_path, monkeypatch, files)
+    assert rec["metrics"]["hard"] == 1 and "github-token" in rec["findings"][0]["detail"]
+
+
+def test_pem_header_only_helper_boundaries():
+    lines = [PEM_HEADER, "x" * 39, "y" * 40]
+    assert swarm._pem_header_only(lines, 0, len(PEM_HEADER)) is False  # a 40-character run counts as a body
+    assert swarm._pem_header_only(lines[:2], 0, len(PEM_HEADER)) is True  # 39 characters does not
+    assert swarm._pem_header_only([PEM_HEADER], 0, len(PEM_HEADER)) is True
+    assert swarm._pem_header_only([PEM_HEADER + PEM_BODY], 0, len(PEM_HEADER)) is False
