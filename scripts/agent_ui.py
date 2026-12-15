@@ -468,3 +468,55 @@ def rect_overlap_touch_verdict(a, b, min_touch=44):
             "overlap_height": round(height, 2), "overlaps": area > 0,
             "a_touch_ok": a_ok, "b_touch_ok": b_ok, "min_touch": need,
             "ok": area == 0 and a_ok and b_ok}
+
+
+def wcag_contrast_verdict(foreground, background, large_text=False):
+    """Pure WCAG contrast verdict for a foreground/background colour pair.
+
+    Each colour is a ``(r, g, b)`` sequence of 0-255 numbers or a hex string
+    (``#rgb`` / ``#rrggbb``, ``#`` optional). ``large_text`` means at least
+    18pt, or 14pt bold, per WCAG. Returns ``{"ratio", "aa", "aaa",
+    "required_aa", "required_aaa", "large_text", "ok"}`` where ``ok`` is the
+    AA result; an unparseable colour yields ``ratio`` None and never passes.
+    """
+    def parse(colour):
+        if isinstance(colour, str):
+            text = colour.strip().lstrip("#")
+            if len(text) == 3:
+                text = "".join(ch * 2 for ch in text)
+            if len(text) != 6:
+                return None
+            try:
+                return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
+            except ValueError:
+                return None
+        try:
+            values = tuple(float(v) for v in colour)
+        except (TypeError, ValueError):
+            return None
+        if len(values) != 3 or any(v != v or v < 0 or v > 255 for v in values):
+            return None
+        return values
+
+    def luminance(rgb):
+        def linear(channel):
+            channel /= 255.0
+            return channel / 12.92 if channel <= 0.03928 else ((channel + 0.055) / 1.055) ** 2.4
+
+        r, g, b = (linear(v) for v in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    large = bool(large_text)
+    required_aa = 3.0 if large else 4.5
+    required_aaa = 4.5 if large else 7.0
+    fg, bg = parse(foreground), parse(background)
+    if fg is None or bg is None:
+        return {"ratio": None, "aa": False, "aaa": False,
+                "required_aa": required_aa, "required_aaa": required_aaa,
+                "large_text": large, "ok": False}
+    lum_fg, lum_bg = luminance(fg), luminance(bg)
+    ratio = (max(lum_fg, lum_bg) + 0.05) / (min(lum_fg, lum_bg) + 0.05)
+    return {"ratio": round(ratio, 2), "aa": ratio >= required_aa,
+            "aaa": ratio >= required_aaa, "required_aa": required_aa,
+            "required_aaa": required_aaa, "large_text": large,
+            "ok": ratio >= required_aa}
