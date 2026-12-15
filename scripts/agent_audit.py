@@ -74,9 +74,29 @@ def http_post(url, payload, headers, timeout=90, attempts=3, pause=1.0):
     except (TypeError, ValueError) as e:
         return {"ok": False, "status": 0, "body": "", "ms": 0,
                 "error": f"{type(e).__name__}: {str(e)[:120]}"}
-    req = urllib.request.Request(url, data=data, method="POST",
-                                 headers={"Content-Type": "application/json",
-                                          "User-Agent": UA, **headers})
+    # 호출자가 준 값이 모양이 틀려도(None 헤더, float attempts, 음수 pause, 깨진 URL)
+    # docstring 약속대로 예외 없이 오류 dict 로 끝나게 입구에서 정규화한다.
+    try:
+        headers = dict(headers) if headers else {}
+    except (TypeError, ValueError):
+        headers = {}
+    try:
+        attempts = int(attempts)
+    except (TypeError, ValueError, OverflowError):
+        attempts = 3
+    try:
+        pause = float(pause)
+    except (TypeError, ValueError, OverflowError):
+        pause = 1.0
+    if not pause >= 0 or pause == float("inf"):  # 음수·nan·inf 는 time.sleep 이 거부한다
+        pause = 0.0
+    try:
+        req = urllib.request.Request(url, data=data, method="POST",
+                                     headers={"Content-Type": "application/json",
+                                              "User-Agent": UA, **headers})
+    except (TypeError, ValueError) as e:
+        return {"ok": False, "status": 0, "body": "", "ms": 0,
+                "error": f"{type(e).__name__}: {str(e)[:120]}"}
     result = None
     for attempt in range(max(1, attempts)):
         if attempt:
