@@ -74,3 +74,11 @@ def viewport_aspect_ratio(viewport):
     height가 0이면 ZeroDivisionError가 난다.
     """
     return round(int(viewport["width"]) / int(viewport["height"]), 4)
+
+
+def viewport_area(viewport):
+    """뷰포트의 픽셀 면적(width*height)을 반환한다.
+
+    width·height만 읽는 순수 함수로, 스크린샷 크기 비교·정렬에 쓴다.
+    """
+    return int(viewport["width"]) * int(viewport["height"])
