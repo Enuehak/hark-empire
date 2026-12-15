@@ -81,10 +81,82 @@ def post_chat(url, payload, headers, timeout=60):
         except Exception:  # noqa: BLE001
             detail = "response body unavailable"
         return {"ok": False, "status": e.code, "body": "", "error": f"HTTP {e.code} {detail[:120]}",
+                "retry_after": retry_after_seconds((e.headers or {}).get("Retry-After")),
                 "ms": int((time.monotonic() - t0) * 1000)}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "status": 0, "body": "", "error": f"{type(e).__name__}: {e}",
                 "ms": int((time.monotonic() - t0) * 1000)}
+
+
+def post_chat_patient(url, payload, headers, timeout=60, sleep=time.sleep):
+    """One more try for a cold-starting or rate-limited model (429/503, wait <= 3s)."""
+    res = post_chat(url, payload, headers, timeout)
+    delay = res.get("retry_after")
+    delay = 1 if delay is None else delay
+    if res["status"] in (429, 503) and delay <= 3:
+        sleep(delay)
+        first_ms = res["ms"]
+        res = post_chat(url, payload, headers, timeout)
+        res.update(attempts=2, first_ms=first_ms)
+    return res
+
+
+def diagnose(row):
+    """Name the most likely cause of a row's state so the report can be acted on unread."""
+    if not isinstance(row, dict):
+        return "invalid"
+    status = row.get("status")
+    status = status if isinstance(status, int) and not isinstance(status, bool) else 0
+    if row.get("ok"):
+        if (row.get("attempts") or 1) > 1:
+            return "cold_start"
+        return "slow" if row.get("within_budget") is False else "ok"
+    error = str(row.get("error") or "")
+    if error.startswith("no ") and status == 0:
+        return "not_configured"
+    if status == 0:
+        return "timeout" if "timed out" in error.lower() or "Timeout" in error else "unreachable"
+    if status == 429:
+        return "rate_limited"
+    if status in (401, 403):
+        return "auth"
+    if status == 404:
+        return "not_found"
+    if status in (502, 503, 504):
+        return "upstream_unavailable"
+    if status >= 500:
+        return "server_error"
+    return "shape_mismatch" if status < 400 else "client_error"
+
+
+def benchmark(results):
+    """Model rows that answered, fastest first, with completion tokens per second."""
+    rows = []
+    for r in results:
+        if not isinstance(r, dict) or r.get("kind") != "model" or not r.get("ok"):
+            continue
+        ms, tokens = r.get("ms"), r.get("tokens")
+        if isinstance(ms, bool) or not isinstance(ms, (int, float)) or ms < 0:
+            continue
+        valid = isinstance(tokens, (int, float)) and not isinstance(tokens, bool) and tokens >= 0
+        rows.append({"name": r.get("name"), "model": r.get("model"), "ms": ms,
+                     "tokens": tokens if valid else None,
+                     "tokens_per_s": round(tokens * 1000 / ms, 1) if valid and ms else None})
+    return sorted(rows, key=lambda row: row["ms"])
+
+
+def load_manifest(path=None):
+    """(http, models) entry lists; a missing or malformed manifest still probes the stream."""
+    try:
+        manifest = json.loads(Path(path or MANIFEST).read_text())
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"[warn] probe manifest unusable: {type(exc).__name__}")
+        manifest = {}
+    if not isinstance(manifest, dict):
+        manifest = {}
+    http, models = manifest.get("http"), manifest.get("models")
+    return (with_live_media(http if isinstance(http, list) else []),
+            models if isinstance(models, list) else [])
 
 
 # The player page stays 200 while its stream is dead, so the stream gets its own row.
@@ -160,11 +232,11 @@ def probe_model(entry):
         if not token:
             return {"name": name, "kind": "model", "ok": False, "ms": 0,
                     "error": "no GITHUB_TOKEN", "status": 0}
-        res = post_chat(GH_MODELS, {"model": entry["model"], "messages": prompt,
+        res = post_chat_patient(GH_MODELS, {"model": entry["model"], "messages": prompt,
                                     "max_tokens": 8, "temperature": 0},
                         {"Authorization": "Bearer " + token})
     elif vendor == "pollinations":
-        res = post_chat(POLLINATIONS, {"model": entry.get("model", "openai"), "messages": prompt,
+        res = post_chat_patient(POLLINATIONS, {"model": entry.get("model", "openai"), "messages": prompt,
                                        "max_tokens": 8, "temperature": 0,
                                        "referrer": "hark-empire-auto-agent"}, {})
     else:
@@ -184,6 +256,7 @@ def probe_model(entry):
     return {"name": name, "kind": "model", "vendor": vendor, "model": entry.get("model"),
             "status": res["status"], "ms": res["ms"],
             "ok": bool(res["ok"]) and valid, "reply": reply, "body_head": head,
+            "attempts": res.get("attempts", 1),
             "tokens": tokens, "error": res.get("error", "") or error}
 
 
@@ -217,10 +290,12 @@ def handoff_snapshot(results):
 
 def main():
     t0 = time.monotonic()
-    manifest = json.loads(MANIFEST.read_text())
-    http_entries = with_live_media(manifest.get("http", []))
-    model_entries = manifest.get("models", [])
+    http_entries, model_entries = load_manifest()
     results = run_probes(http_entries, model_entries)
+    causes = {}
+    for r in results:
+        r["diagnosis"] = diagnose(r)
+        causes[r["diagnosis"]] = causes.get(r["diagnosis"], 0) + 1
 
     lat = [r["ms"] for r in results if r["ok"]]
     down = [r for r in results if not r["ok"]]
@@ -237,6 +312,8 @@ def main():
                        "max": max(lat) if lat else None},
         "seconds": round(time.monotonic() - t0, 1),
         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "diagnosis": causes,
+        "benchmark": benchmark(results),
         "results": results,
         "handoff": handoff_snapshot(results),
     }
@@ -247,6 +324,7 @@ def main():
              (f"- 지연: 최소 {report['latency_ms']['min']}ms / 중앙 "
              f"{report['latency_ms']['median']}ms / 최대 {report['latency_ms']['max']}ms"),
              "", "| 프로브 | 종류 | 상태 | 지연 |", "|---|---|---|---|"]
+    lines.insert(3, "- 자가진단: " + ", ".join(f"{k} {v}" for k, v in sorted(causes.items())))
     for r in results:
         lines.append(f"| {r['name']} | {r['kind']} | "
                      f"{'ok' if r['ok'] else 'FAIL ' + str(r.get('error', ''))[:40]} | {r['ms']}ms |")
@@ -259,8 +337,11 @@ def main():
     (OUT / "probe-result.md").write_text(md)
     step = os.environ.get("GITHUB_STEP_SUMMARY")
     if step:
-        with open(step, "a") as f:
-            f.write(md)
+        try:
+            with open(step, "a") as f:
+                f.write(md)
+        except OSError as exc:
+            print(f"[warn] job summary unavailable: {type(exc).__name__}")
     print(f"{report['up']}/{report['total']} up, {report['down']} down, {len(slow)} slow")
     for r in down:
         print(f"  down: {r['name']} {r.get('error', '')}")

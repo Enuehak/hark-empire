@@ -26,6 +26,7 @@ import re
 import shutil
 import sys
 import tempfile
+import textwrap
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -224,7 +225,8 @@ def edit_problems(root, entries, *, require_tests=False):
                 if not any(not isinstance(node, (ast.Pass, ast.Expr)) for node in tree.body):
                     problems.append(f"{path}: provide an implementation, not a placeholder")
                 if path.startswith("tests/") and target.name.startswith("test_"):
-                    additions = ast.parse(content[len(original):])
+                    # Methods appended to the last test class arrive indented.
+                    additions = ast.parse(textwrap.dedent(content[len(original):]))
                     if has_test_assertion(additions):
                         tested = True
                     elif require_tests:

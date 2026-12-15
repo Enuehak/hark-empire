@@ -1,5 +1,5 @@
-import pytest
 import agent_ui
+
 
 def test_정상_입력_점수계산():
     """모든 체크가 통과하고 유효한 점수일 때 정확한 결과를 반환한다."""

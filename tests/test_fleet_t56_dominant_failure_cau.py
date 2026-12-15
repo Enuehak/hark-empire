@@ -1,8 +1,7 @@
 """Offline boundary tests for agent_aggregate.dominant_failure_cause."""
 
-import pytest
-
 import agent_aggregate as agg
+import pytest
 
 
 @pytest.mark.parametrize("records", [None, []])

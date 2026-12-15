@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 
 import patch_guard  # 같은 디렉터리(scripts/). 경로 규칙은 aggregate 와 공유한다.
+from model_rate_limit import retry_after_seconds
 
 ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[1]).resolve()
 OUT = Path(os.environ.get("OUT_DIR", "out"))
@@ -56,10 +57,31 @@ def _post(url, payload, headers, timeout=90):
         except Exception:  # noqa: BLE001
             detail = "response body unavailable"
         return {"ok": False, "status": e.code, "ms": int((time.monotonic() - t0) * 1000),
-                "body": "", "error": f"HTTP {e.code} {detail[:200]}"}
+                "body": "", "error": f"HTTP {e.code} {detail[:200]}",
+                "retry_after": retry_after_seconds((e.headers or {}).get("Retry-After"))}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "status": 0, "ms": int((time.monotonic() - t0) * 1000),
                 "body": "", "error": f"{type(e).__name__}: {str(e)[:160]}"}
+
+
+MAX_RETRY_WAIT = 20
+
+
+def _post_patient(url, payload, headers, retries=2, sleep=time.sleep):
+    """Give a cold-starting or rate-limited provider (429/503) a bounded second chance."""
+    for attempt in range(retries + 1):
+        res = _post(url, payload, headers)
+        if res.get("status") not in (429, 503) or attempt == retries:
+            break
+        delay = res.get("retry_after")
+        if delay is None:
+            delay = 2 ** attempt
+        if delay > MAX_RETRY_WAIT:  # never retry sooner than the provider asked
+            break
+        sleep(delay)
+    if attempt:
+        res["attempts"] = attempt + 1
+    return res
 
 
 def ask(vendor, model, messages, max_tokens=2200, temperature=0.2):
@@ -68,11 +90,11 @@ def ask(vendor, model, messages, max_tokens=2200, temperature=0.2):
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
         if not token:
             return {"ok": False, "error": "no GITHUB_TOKEN"}
-        return _post(GH_MODELS, {"model": model, "messages": messages,
+        return _post_patient(GH_MODELS, {"model": model, "messages": messages,
                                  "max_tokens": max_tokens, "temperature": temperature},
                      {"Authorization": "Bearer " + token})
     if vendor == "pollinations":
-        return _post(POLLINATIONS, {"model": model, "messages": messages,
+        return _post_patient(POLLINATIONS, {"model": model, "messages": messages,
                                     "max_tokens": max_tokens, "temperature": temperature,
                                     "referrer": "hark-empire-auto-agent"}, {})
     return {"ok": False, "error": f"unknown vendor {vendor}"}
@@ -183,10 +205,15 @@ def syntax_check(*dirs, root=None):
     bad = []
     for d in dirs:
         for path in sorted((root / d).rglob("*.py")):
+            if path.is_dir():
+                continue
             try:
                 compile(path.read_text(errors="replace"), str(path), "exec")
             except SyntaxError as e:
                 bad.append(f"{path.relative_to(root)}:{e.lineno}: {e.msg}")
+            except (OSError, ValueError, RecursionError) as e:
+                # An unreadable or pathological module is a finding, not a crashed job.
+                bad.append(f"{path.relative_to(root)}:?: {type(e).__name__}")
     return {"cmd": "syntax", "rc": 1 if bad else 0,
             "out": "\n".join(bad) or "all modules parse", "ms": 0}
 

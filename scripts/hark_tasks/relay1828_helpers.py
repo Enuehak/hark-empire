@@ -6,10 +6,10 @@ normalized values back, so every edge case is unit-testable.
 
 from __future__ import annotations
 
-from typing import Iterable, Optional, Union
+from collections.abc import Iterable
 
 
-def normalize_tags(tags: Optional[Union[str, Iterable[str]]] = None) -> list:
+def normalize_tags(tags: str | Iterable[str] | None = None) -> list:
     """Return stripped, de-duplicated tags in first-seen order.
 
     ``None`` means no tags. A single string is treated as one tag

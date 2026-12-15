@@ -1,5 +1,5 @@
-import pytest
 import model_rate_limit
+import pytest
 
 
 def test_기본_잔여량_계산():
