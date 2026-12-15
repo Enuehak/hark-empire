@@ -392,3 +392,50 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def rect_overlap_touch_verdict(a, b, min_touch=44):
+    """Pure verdict for two rects: overlap area plus the 44px touch-target rule.
+
+    Each rect is a mapping like the DOCK probe returns (``x``/``y``/``right``/
+    ``bottom``); ``left``/``top`` and ``width``/``height`` spellings are also
+    accepted. Touching edges count as no overlap. A missing, non-numeric, or
+    non-finite rect never overlaps and never passes the touch rule. Returns
+    ``{"overlap_area", "overlap_width", "overlap_height", "overlaps",
+    "a_touch_ok", "b_touch_ok", "min_touch", "ok"}`` where ``ok`` means no
+    overlap and both rects are at least ``min_touch`` px wide and tall.
+    """
+    def norm(rect):
+        if not isinstance(rect, dict):
+            return None
+        try:
+            x = float(rect.get("x", rect.get("left")))
+            y = float(rect.get("y", rect.get("top")))
+            right = float(rect["right"]) if "right" in rect else x + float(rect["width"])
+            bottom = float(rect["bottom"]) if "bottom" in rect else y + float(rect["height"])
+        except (TypeError, ValueError, KeyError):
+            return None
+        if any(v != v or v in (float("inf"), float("-inf")) for v in (x, y, right, bottom)):
+            return None
+        return x, y, right, bottom
+
+    try:
+        need = float(min_touch)
+    except (TypeError, ValueError):
+        need = 44.0
+    if need != need or need in (float("inf"), float("-inf")) or need < 0:
+        need = 44.0
+    ra, rb = norm(a), norm(b)
+    width = height = 0.0
+    if ra and rb:
+        width = max(0.0, min(ra[2], rb[2]) - max(ra[0], rb[0]))
+        height = max(0.0, min(ra[3], rb[3]) - max(ra[1], rb[1]))
+        if width == 0 or height == 0:
+            width = height = 0.0
+    area = width * height
+    a_ok = bool(ra) and (ra[2] - ra[0]) >= need and (ra[3] - ra[1]) >= need
+    b_ok = bool(rb) and (rb[2] - rb[0]) >= need and (rb[3] - rb[1]) >= need
+    return {"overlap_area": round(area, 2), "overlap_width": round(width, 2),
+            "overlap_height": round(height, 2), "overlaps": area > 0,
+            "a_touch_ok": a_ok, "b_touch_ok": b_ok, "min_touch": need,
+            "ok": area == 0 and a_ok and b_ok}
