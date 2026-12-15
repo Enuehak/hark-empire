@@ -3,9 +3,13 @@ import os
 import time
 
 import requests
-
 from common import TASK, finish
-from model_rate_limit import MAX_COMPLETION_TOKENS, TokenBudget, post_with_budget, request_cost
+from model_rate_limit import (
+    MAX_COMPLETION_TOKENS,
+    TokenBudget,
+    post_with_budget,
+    request_cost,
+)
 
 DEFAULT = ["What is 17*23? Answer with the number only.", "Translate to Korean: 'The build finished successfully.'",
            "Write a Python one-liner that reverses a string s.", "Name the capital of Australia in one word."]
@@ -49,15 +53,23 @@ def main():
                 row = {"model": model, "prompt": prompt}
                 try:
                     r = post_with_budget(
-                        lambda: session.post(f"{base}/chat/completions", json=payload, headers=headers, timeout=120, allow_redirects=False),
+                        lambda payload=payload: session.post(f"{base}/chat/completions", json=payload, headers=headers, timeout=120, allow_redirects=False),
                         budget, request_cost(messages),
                     )
                     row["http"] = r.status_code
                     stopped = r.status_code == 429
                     if 200 <= r.status_code < 300:
                         j = r.json()
-                        row["answer"] = j["choices"][0]["message"]["content"]
+                        choice = j["choices"][0]
+                        answer = choice["message"]["content"]
+                        if not isinstance(answer, str) or not answer.strip():
+                            raise ValueError("missing text in completion")
+                        if choice.get("finish_reason") in ("length", "content_filter"):
+                            raise ValueError("incomplete completion")
+                        row["answer"] = answer
                         u = j.get("usage") or {}
+                        if not isinstance(u, dict):
+                            u = {}
                         row["prompt_tokens"], row["completion_tokens"] = u.get("prompt_tokens"), u.get("completion_tokens")
                     else:
                         row["answer"] = r.text[:500]

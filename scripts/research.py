@@ -1,7 +1,12 @@
 """정찰부: search the web (DuckDuckGo HTML) or crawl given URLs and make extractive summaries."""
-import re, time, urllib.parse, requests
+import re
+import time
+import urllib.parse
+
+import requests
 from bs4 import BeautifulSoup
-from common import TASK, TARGETS, finish
+from common import TARGETS, TASK, finish
+
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
 def page_text(url):
     t0 = time.time(); r = requests.get(url, headers=UA, timeout=20)
@@ -34,7 +39,7 @@ for t in (TARGETS or [TASK or "GitHub Actions"]):
             p = page_text(t); p["summary"] = summarize(p.pop("text"), TASK or p["title"])
             md += [f"## {p['title'] or t}", f"<{t}> — HTTP {p['status']}, {p['ms']} ms", ""] + [f"- {s}" for s in p["summary"]] + [""]
             data.append(p)
-        except Exception as e:
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as e:
             md += [f"## {t}", f"ERROR: {e}", ""]; data.append({"url": t, "error": str(e)})
     else:
         q = t; item = {"query": q, "results": []}
@@ -46,9 +51,9 @@ for t in (TARGETS or [TASK or "GitHub Actions"]):
                     try:
                         p = page_text(r["url"]); r["summary"] = summarize(p["text"], TASK + " " + q, 4)
                         md += [f"   - {s[:300]}" for s in r["summary"]]
-                    except Exception as e: r["error"] = str(e)
+                    except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as e: r["error"] = str(e)
             item["results"] = res; md.append("")
-        except Exception as e:
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as e:
             md += [f"## Search: {q}", f"ERROR: {e}", ""]; item["error"] = str(e)
         data.append(item)
 finish("research", "정찰부 Research", md, data)

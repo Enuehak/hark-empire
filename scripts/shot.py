@@ -20,6 +20,7 @@ def shot_plan(base):
 
 
 def main(argv=None):
+    from common import load_for_capture
     from playwright.sync_api import sync_playwright
 
     argv = sys.argv if argv is None else argv
@@ -29,7 +30,7 @@ def main(argv=None):
         for _name, vp, path in shot_plan(base):
             c = b.new_context(viewport=vp, ignore_https_errors=True)
             pg = c.new_page()
-            pg.goto(url, wait_until="networkidle", timeout=45000)
+            load_for_capture(pg, url)
             pg.screenshot(path=path, full_page=True)
             c.close()
         b.close()

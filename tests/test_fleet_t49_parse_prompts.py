@@ -1,5 +1,4 @@
-import pytest
-import scripts.models as models
+import models
 
 
 def test_parse_prompts_basic():

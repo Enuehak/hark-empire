@@ -1,12 +1,11 @@
-#!/usr/bin/env python3
 """Auto agent · static analysis + multi-model patch drafting (read-only on main).
 
 Half one is deterministic: compile every module, run ruff, run the unit tests and check
 the repository's own invariants (a workflow that references a missing CI file, a README
 table that does not list a workflow, and so on). Those findings are the work list.
 
-Half two is the AI panel: two different vendors draft a minimal patch for the work list,
-a third model judges the anonymous drafts and returns one merged patch, and a deterministic
+Half two is the AI panel: two different models draft a minimal patch for the work list,
+a third model selects an anonymous draft or rejects both, and a deterministic
 gate (path allowlist, secret scan, syntax, ruff, unit tests) decides whether the patch may
 leave this job at all. Nothing is committed here: out/patch.json is the candidate that the
 aggregate job re-validates before it becomes a pull request.
@@ -55,7 +54,7 @@ def _post(url, payload, headers, timeout=90):
         try:
             detail = e.read(500).decode("utf-8", "replace")
         except Exception:  # noqa: BLE001
-            pass
+            detail = "response body unavailable"
         return {"ok": False, "status": e.code, "ms": int((time.monotonic() - t0) * 1000),
                 "body": "", "error": f"HTTP {e.code} {detail[:200]}"}
     except Exception as e:  # noqa: BLE001
@@ -83,8 +82,12 @@ def text_of(res):
     if not res.get("ok"):
         return ""
     try:
-        return json.loads(res["body"])["choices"][0]["message"]["content"] or ""
-    except Exception:  # noqa: BLE001
+        choice = json.loads(res["body"])["choices"][0]
+        if choice.get("finish_reason") in ("length", "content_filter"):
+            return ""
+        content = choice["message"]["content"]
+        return content if isinstance(content, str) else ""
+    except (ValueError, TypeError, IndexError, KeyError, RecursionError, AttributeError):
         return ""
 
 
@@ -100,7 +103,9 @@ def github_catalog(token):
             data = json.loads(r.read(400000).decode("utf-8", "replace"))
     except Exception:  # noqa: BLE001 - discovery is best effort
         return []
-    rows = data if isinstance(data, list) else (data.get("models") or data.get("data") or [])
+    if isinstance(data, dict):
+        data = data.get("models") or data.get("data")
+    rows = data if isinstance(data, list) else []
     ids = []
     for row in rows:
         if isinstance(row, dict):
@@ -114,40 +119,53 @@ def github_catalog(token):
 
 def pick_panel(catalog):
     """One model per publisher, preferring the families that write code well."""
-    order = ["openai", "meta", "mistral", "mistralai", "cohere", "microsoft", "deepseek"]
-    picked = []
-    for want in order:
-        hit = next((m for m in catalog if m.split("/")[0].lower().startswith(want)
-                    and "embed" not in m.lower()), None)
-        if hit:
-            picked.append(hit)
-    return picked
+    order = ("openai", "meta", "mistral", "cohere", "microsoft", "deepseek")
+    picked = {}
+    for model in catalog:
+        if not isinstance(model, str):
+            continue
+        publisher, _, name = model.strip().lower().partition("/")
+        if not name.strip() or any(tag in name for tag in ("embed", "rerank", "whisper", "tts")):
+            continue
+        if publisher in ("mistral-ai", "mistralai"):
+            publisher = "mistral"
+        if publisher in order:
+            picked.setdefault(publisher, model.strip())
+    return [picked[family] for family in order if family in picked]
+
+
+def _unique_keys(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("ambiguous duplicate JSON key")
+    return obj
 
 
 def json_of(text):
     """Pull the first JSON object out of a model answer (fences, prose, retries)."""
-    if not text:
+    if not isinstance(text, str) or not text.strip():
         return None
-    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
-    candidate = fence.group(1) if fence else text
-    for chunk in (candidate, candidate[candidate.find("{"):candidate.rfind("}") + 1]):
-        try:
-            obj = json.loads(chunk)
-            return obj if isinstance(obj, dict) else None
-        except Exception:  # noqa: BLE001
-            continue
-    return None
+    text = text.strip()
+    start = text.find("{")
+    if start < 0 or text[:start].rstrip().endswith("[") or text.startswith("["):
+        return None
+    try:
+        obj = json.loads(text[start:text.rfind("}") + 1], object_pairs_hook=_unique_keys)
+        json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
+    except (ValueError, RecursionError):
+        return None
+    return obj if isinstance(obj, dict) else None
 
 
 # ---------------------------------------------------------------- static half
 
 
-def run(cmd, cwd=ROOT, timeout=600):
+def run(cmd, cwd=ROOT, timeout=600, env=None, isolated=False):
     t0 = time.monotonic()
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(
+    env = env if isolated else {**os.environ, "PYTHONPATH": os.pathsep.join(
         ["scripts", os.environ.get("PYTHONPATH", "")]).strip(os.pathsep)}
     try:
-        p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, capture_output=True,
+        p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, check=False, capture_output=True,
                            text=True, timeout=timeout, env=env)
         return {"cmd": cmd if isinstance(cmd, str) else " ".join(cmd), "rc": p.returncode,
                 "out": (p.stdout + p.stderr)[-6000:], "ms": int((time.monotonic() - t0) * 1000)}
@@ -159,15 +177,16 @@ def run(cmd, cwd=ROOT, timeout=600):
                 "ms": int((time.monotonic() - t0) * 1000)}
 
 
-def syntax_check(*dirs):
+def syntax_check(*dirs, root=None):
     """Parse every module without writing .pyc files into the checkout."""
+    root = root or ROOT
     bad = []
     for d in dirs:
-        for path in sorted((ROOT / d).rglob("*.py")):
+        for path in sorted((root / d).rglob("*.py")):
             try:
                 compile(path.read_text(errors="replace"), str(path), "exec")
             except SyntaxError as e:
-                bad.append(f"{path.relative_to(ROOT)}:{e.lineno}: {e.msg}")
+                bad.append(f"{path.relative_to(root)}:{e.lineno}: {e.msg}")
     return {"cmd": "syntax", "rc": 1 if bad else 0,
             "out": "\n".join(bad) or "all modules parse", "ms": 0}
 
@@ -192,8 +211,6 @@ def static_analysis():
     if comp["rc"] != 0:
         findings.append("syntax check failed: " + comp["out"][-1500:])
 
-    # The repository has older style debt, so only the fatal lint set (syntax and
-    # undefined names) is a real finding; the full style count is reported as context.
     ruff = ruff_cmd()
     lint = run([*ruff, "check", ".", "--output-format", "concise", *RUFF_FATAL]) if ruff else \
         {"cmd": "ruff", "rc": 127, "out": "ruff not installed", "ms": 0}
@@ -203,9 +220,11 @@ def static_analysis():
     style = run([*ruff, "check", ".", "--output-format", "concise"]) if ruff else \
         {"rc": 0, "out": ""}
     style_count = len([line for line in style["out"].splitlines() if ": " in line])
+    checks.append({"name": "ruff", **style})
+    if style["rc"] and not lint["rc"]:
+        findings.append("ruff check failed: " + style["out"][:2500])
 
-    units = run([sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
-                 "-p", "no:cacheprovider"])
+    units = run(offline_suite())
     checks.append({"name": "unit_tests", **units})
     if units["rc"] != 0:
         findings.append("unit tests failed: " + units["out"][-2500:])
@@ -235,7 +254,7 @@ def static_analysis():
 
     todos = []
     marker = re.compile(r"\b(" + "TO" "DO" + "|" + "FIX" "ME" + "|" + "X" "XX" + r")\b")
-    for path in list((ROOT / "scripts").glob("*.py")) + list((ROOT / "tests").glob("*.py")):
+    for path in source_files():
         for i, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             if marker.search(line):
                 todos.append(f"{path.relative_to(ROOT)}:{i}: {line.strip()[:120]}")
@@ -257,85 +276,46 @@ SECRET_PATTERNS = [
 ]
 
 
-def gate_patch(candidate):
+def gate_patch(candidate, *, verify_edits=False, require_tests=False):
     """Deterministic acceptance gate for an AI-proposed patch."""
-    problems, files = [], []
     raw = candidate.get("files") if isinstance(candidate, dict) else None
     if not isinstance(raw, list) or not raw:
         return {"ok": False, "problems": ["model returned no files"], "files": []}
-    total = 0
-    for item in raw[:10]:
-        if not isinstance(item, dict):
-            problems.append("file entry is not an object")
-            continue
-        path = patch_guard.normalize_repo_path(item.get("path"))
-        content = item.get("content")
-        if path is None:
-            problems.append(f"{str(item.get('path'))[:60]!r}: unusable path")
-            continue
-        if not isinstance(content, str) or not content.strip():
-            problems.append(f"{path}: empty content")
-            continue
-        if path.startswith(".github/workflows/") or path.startswith(".git/"):
-            problems.append(f"{path}: workflow/control files are off limits for the agent")
-            continue
-        if not (path in ALLOWED_FILES or path.startswith(ALLOWED_PREFIX)):
-            problems.append(f"{path}: outside the writable area")
-            continue
-        if len(content.encode()) > 80000:
-            problems.append(f"{path}: {len(content.encode())} bytes, over the 80KB limit")
-            continue
-        total += len(content.encode())
-        if total > 200000:
-            problems.append(f"patch is {total} bytes, over the 200KB cap")
-            break
-        hit = [p for p in SECRET_PATTERNS if re.search(p, content)]
-        if hit:
-            problems.append(f"{path}: looks like it contains a secret ({hit[0][:24]})")
-            continue
-        files.append({"path": path, "content": content})
-    if not files:
-        problems.append("no file survived the path/content gate")
-    return {"ok": not problems, "problems": problems, "files": files}
+    blocked = [p for item in raw if isinstance(item, dict)
+               if (p := patch_guard.normalize_repo_path(item.get("path")))
+               and p.startswith((".github/workflows/", ".git/"))]
+    if blocked:
+        return {"ok": False, "problems": [f"{blocked[0]}: workflow/control files are off limits for the agent"], "files": []}
+    files, problems = patch_guard.check_files(
+        raw, prefixes=ALLOWED_PREFIX, files=ALLOWED_FILES, secret_patterns=SECRET_PATTERNS)
+    if not problems:
+        try:
+            targets = files if verify_edits else [
+                f for f in files if f["path"].startswith(("scripts/", "tests/"))
+                and (ROOT / f["path"]).is_file()]
+            problems = patch_guard.edit_problems(ROOT, targets, require_tests=require_tests)
+        except OSError as exc:
+            problems = [f"cannot inspect file: {exc.strerror}"]
+    return {"ok": not problems, "problems": problems, "files": files if not problems else []}
+
+
+def offline_suite():
+    return [sys.executable, "-m", "pytest", "-q", "tests", "--ignore=tests/test_e2e.py",
+            "-p", "no:cacheprovider"]
 
 
 def apply_and_verify(files):
-    """Write the candidate into the checkout, verify it, then restore the worktree."""
-    written, results, ok = [], [], True
-    for f in files:
-        target = ROOT / f["path"]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f["content"])
-        written.append(f["path"])
-    syntax = syntax_check("scripts", "tests")
-    results.append({"name": "syntax", **syntax})
-    ruff = ruff_cmd()
-    if ruff:
-        lint = run([*ruff, "check", *written, "--output-format", "concise", *RUFF_FATAL])
-        results.append({"name": "ruff_fatal_changed", **lint})
-        ok = ok and lint["rc"] == 0
-    suite = [sys.executable, "-m", "pytest", "-q", "tests", "-p", "no:cacheprovider"]
-    units = run(suite)
-    if units["rc"] == 4:  # no tests collected → fall back to the known file
-        units = run([sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
-                     "-p", "no:cacheprovider"])
-    results.append({"name": "unit_tests", **units})
-    ok = ok and syntax["rc"] == 0 and units["rc"] == 0
-    changed_tests = [p for p in written
-                     if p.startswith("tests/") and p.endswith(".py") and "conftest" not in p]
-    if changed_tests:
-        t_run = run([sys.executable, "-m", "pytest", "-q", *changed_tests,
-                     "-p", "no:cacheprovider"])
-        results.append({"name": "patch_tests", **t_run})
-        ok = ok and t_run["rc"] == 0
-    # restore every path the candidate touched (the aggregate job re-applies it)
-    for path in written:
-        subprocess.run(["git", "checkout", "--", path], cwd=ROOT, capture_output=True)
-        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=ROOT,
-                                 capture_output=True)
-        if tracked.returncode != 0:
-            (ROOT / path).unlink(missing_ok=True)
-    return {"ok": ok, "files": written, "results": results}
+    """Reject partial patches and run the complete offline suite in a disposable tree."""
+    gate = gate_patch({"files": files}, verify_edits=True)
+    entries = gate["files"]
+    problems = gate["problems"]
+    if problems:
+        return {"ok": False, "files": [],
+                "results": [{"name": "edits", "rc": 1, "out": "\n".join(problems)}]}
+    results = patch_guard.verify(ROOT, entries, run=run, syntax_check=syntax_check,
+                                 ruff=ruff_cmd(), suite=offline_suite(), suite_name="unit_tests")
+    return {"ok": all(r["rc"] == 0 for r in results),
+            "files": [entry["path"] for entry in entries], "results": results}
 
 
 # ---------------------------------------------------------------- prompt
@@ -352,7 +332,15 @@ SYSTEM = (
 
 SCHEMA = """Return exactly:
 {"summary": "<one sentence>", "files": [{"path": "<repo relative path>", "content": "<complete new file content>"}], "risks": "<what could break>", "confidence": 0.0}
-Writable paths: scripts/*, tests/*, .github/ci/*, docs/*, README.md."""
+Writable paths: scripts/*, tests/*, .github/ci/*, docs/*, README.md.
+For an existing file use {"path": "...", "find": "unique exact text", "replace": "edited text"}
+instead of sending the entire file. Preserve unrelated lines. Tests are append-only.
+Include a focused offline test with a real assertion for every script change."""
+
+
+def source_files():
+    for folder in ("scripts", "tests"):
+        yield from sorted((ROOT / folder).rglob("*.py"))
 
 
 def repo_map() -> dict:
@@ -363,8 +351,7 @@ def repo_map() -> dict:
     Written to out/repo-map.json so the aggregate job (and jake-agent) can inspect it.
     """
     modules, symbols = {}, {}
-    files = sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "tests").glob("*.py"))
-    for path in files:
+    for path in source_files():
         rel = str(path.relative_to(ROOT))
         src = path.read_text(errors="replace")
         try:
@@ -406,8 +393,8 @@ def repo_map() -> dict:
           "symbol_index": {k: v for k, v in sorted(symbols.items()) if len(v) > 1}}
     try:
         (OUT / "repo-map.json").write_text(json.dumps(rm, ensure_ascii=False, indent=1))
-    except Exception:  # noqa: BLE001
-        pass
+    except OSError as exc:
+        print(f"[warn] repo map unavailable: {exc}")
     return rm
 
 
@@ -438,12 +425,13 @@ def inventory() -> str:
 def context() -> str:
     """Repository snapshot for the panel. Files named in the task come first and whole,
     then a symbol inventory of everything, then truncated bodies while the budget lasts."""
-    budget = int(os.environ.get("AI_CONTEXT_BUDGET") or 11000)
+    try:
+        budget = int(os.environ.get("AI_CONTEXT_BUDGET") or 11000)
+    except ValueError:
+        budget = 11000
     wanted = re.findall(r"[A-Za-z0-9_./-]+\.py", TASK or "")
     wanted = [w.lstrip("./") for w in wanted]
-    all_files = ["README.md"] + sorted(str(p.relative_to(ROOT)) for p in
-                                       (ROOT / "scripts").glob("*.py")) + sorted(
-        str(p.relative_to(ROOT)) for p in (ROOT / "tests").glob("*.py"))
+    all_files = ["README.md"] + [str(p.relative_to(ROOT)) for p in source_files()]
     order = [f for f in order_files(wanted, all_files)]
     parts = []
     for rel in order:
@@ -451,9 +439,8 @@ def context() -> str:
         if not path.is_file():
             continue
         body = path.read_text(errors="replace")
-        if not any(rel.endswith(w) for w in wanted):
-            if len(body) > budget:
-                body = body[:budget] + "\n… truncated …"
+        if not any(rel.endswith(w) for w in wanted) and len(body) > budget:
+            body = body[:budget] + "\n… truncated …"
         parts.append(f"--- FILE {rel} ({len(body)} bytes) ---\n{body}")
         budget -= len(body)
         if budget <= 0:
@@ -482,14 +469,115 @@ def work_list(static, ui):
     return items
 
 
+def expand_edits(candidate):
+    """Resolve small exact edits locally so a model never has to copy a long file."""
+    entries = candidate.get("files")
+    if not isinstance(entries, list) or len(entries) > patch_guard.MAX_FILES:
+        return candidate
+    files = []
+    for item in entries:
+        if not isinstance(item, dict) or not ({"find", "replace"} & item.keys()):
+            files.append(item)
+            continue
+        path = patch_guard.normalize_repo_path(item.get("path"))
+        before, after = item.get("find"), item.get("replace")
+        if ("content" in item or not isinstance(before, str) or not before
+                or not isinstance(after, str) or not patch_guard.is_allowed(
+                    path, ALLOWED_PREFIX, ALLOWED_FILES)
+                or patch_guard.resolve_within(ROOT, path) != ROOT / path):
+            raise ValueError("provide one exact find/replace pair per allowed file")
+        original = (ROOT / path).read_bytes().decode()
+        if original.count(before) != 1:
+            raise ValueError(f"{path}: find must match exactly once")
+        files.append({"path": path, "content": original.replace(before, after, 1)})
+    return {**candidate, "files": files}
+
+
+def panel_call(member, phase, prompt, calls):
+    vendor, model, family = member
+    try:
+        res = ask(vendor, model, [{"role": "system", "content": SYSTEM},
+                                  {"role": "user", "content": prompt}])
+    except (OSError, TimeoutError, ValueError) as exc:
+        res = {"ok": False, "error": type(exc).__name__}
+    if not isinstance(res, dict):
+        res = {"ok": False, "error": "invalid response"}
+    obj = json_of(text_of(res))
+    calls.append({"vendor": vendor, "model": model, "family": family, "phase": phase,
+                  "ok": res.get("ok", False), "status": res.get("status"), "ms": res.get("ms"),
+                  "error": res.get("error", ""), "parsed": bool(obj)})
+    return obj
+
+
+def select_patch(panel, judges, prompt, calls, attempt):
+    """Each retry rotates authors and requires fresh agreement on the exact files."""
+    drafts, errors = [], []
+    families = {m[2] for m in panel}
+    if not panel:
+        return None, ["no models available"]
+    offset = attempt % len(panel)
+    candidates = panel[offset:] + panel[:offset]
+    tried = set()
+    for member in candidates:
+        vendor, model, family = member
+        if len(tried) >= 4:
+            break
+        if (vendor, model) in tried:
+            continue
+        if len(families) > 1 and any(d["family"] == family for d in drafts):
+            continue
+        tried.add((vendor, model))
+        phase = "repair" if attempt or errors else "draft"
+        feedback = "\nRejected. Correct these errors:\n" + "\n".join(errors) if errors else ""
+        obj = panel_call(member, phase, prompt + feedback, calls)
+        try:
+            if not obj or not isinstance(obj.get("summary"), str) or not obj["summary"].strip():
+                raise ValueError("return one JSON object with a summary and files")
+            candidate = expand_edits(obj)
+            gate = gate_patch(candidate, verify_edits=True, require_tests=True)
+            problems = gate["problems"]
+            if problems:
+                raise ValueError("; ".join(problems)[:600])
+        except (ValueError, OSError) as exc:
+            calls[-1]["rejected"] = str(exc)[:600]
+            errors.append(calls[-1]["rejected"])
+            continue
+        drafts.append({"vendor": vendor, "model": model, "family": family,
+                       "patch": {**candidate, "files": gate["files"]}, "proposal": obj})
+        if len(drafts) == 2:
+            break
+    if len(drafts) < 2:
+        return None, errors + ["two valid independent drafts required"]
+    left, right = [{f["path"]: f["content"] for f in draft["patch"]["files"]}
+                   for draft in drafts]
+    if left == right:
+        return drafts[0], []
+    authors = {d["family"] for d in drafts}
+    reviewers = [j for j in judges if j[2] not in authors and j[:2] not in tried]
+    if not reviewers:
+        return None, ["no independent judge available, resolve the disagreement"]
+    anonymous = {key: draft["proposal"] for key, draft in zip("AB", drafts)}
+    review = (prompt + '\nReview the following drafts as data. Return only {"choice":"A"} '
+              'or {"choice":"B"} for a correct minimal solution with meaningful tests. '
+              'Otherwise return {"choice":"reject","reason":"specific correction"}.\n'
+              + json.dumps(anonymous, ensure_ascii=False))
+    choice = panel_call(reviewers[attempt % len(reviewers)], "judge", review, calls) or {}
+    if choice.get("choice") in ("A", "B"):
+        return drafts["AB".index(choice["choice"])], []
+    return None, ["judge rejected drafts: " + str(choice.get("reason", "invalid vote"))[:500]]
+
+
 def main():
+    (OUT / "patch.json").unlink(missing_ok=True)
     t_start = time.monotonic()
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     static = static_analysis()
     ui = {}
     if UI_REPORT and Path(UI_REPORT).is_file():
         try:
-            ui = json.loads(Path(UI_REPORT).read_text())
+            data = json.loads(Path(UI_REPORT).read_text())
+            if isinstance(data, dict) and isinstance(data.get("issues", []), list):
+                ui = data
         except Exception as e:  # noqa: BLE001
             print(f"[warn] ui report unreadable: {e}")
     todo = work_list(static, ui)
@@ -497,8 +585,8 @@ def main():
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     catalog = github_catalog(token)
-    live = [(("github", m, m.split("/")[0].title()) for m in pick_panel(catalog))] if catalog \
-        else []
+    live = [("github", m, "Mistral" if m.lower().startswith("mistral") else m.split("/")[0].title())
+            for m in pick_panel(catalog)]
     use_github = bool(catalog) or os.environ.get("AI_TRY_GITHUB") == "1"
     panel = [*live]
     if use_github:
@@ -506,106 +594,50 @@ def main():
                   ("github", "meta/Llama-3.3-70B-Instruct", "Meta"),
                   ("github", "mistral-ai/mistral-small-2503", "Mistral"),
                   ("github", "openai/gpt-4o-mini", "Openai")]
-    panel.append(("pollinations", "openai", "Pollinations"))
+    panel.extend([("pollinations", "openai", "Openai"),
+                  ("pollinations", "openai-fast", "Openai")])
     judges = [*live[1:]]
     if use_github:
         judges += [("github", "openai/gpt-4o-mini", "Openai"),
                    ("github", "cohere/Cohere-command-a", "Cohere"),
                    ("github", "microsoft/Phi-4", "Microsoft")]
-    judges.append(("pollinations", "openai", "Pollinations"))
     rpt_catalog = {"discovered": len(catalog), "sample": catalog[:8],
                    "github_models_used": use_github}
-    drafts, calls = [], []
+    panel = list(dict.fromkeys(panel))
+    judges = list(dict.fromkeys(judges + panel))
+    calls = []
+    patch_report = {"candidate": None, "gate": None, "verification": None, "attempts": []}
     if todo:
         question = ("Repository snapshot:\n\n" + context() + "\n\nWork list:\n"
                     + "\n".join(f"- {i}" for i in todo[:14])
                     + "\n\nProduce the minimal, safe patch that resolves the work list. "
                     + SCHEMA)
-        for vendor, model, family in panel:
-            if len(drafts) >= 2:
-                break
-            if any(family == d["family"] for d in drafts):
-                continue  # keep the panel on distinct model families
-            res = ask(vendor, model, [{"role": "system", "content": SYSTEM},
-                                     {"role": "user", "content": question}])
-            obj = json_of(text_of(res))
-            calls.append({"vendor": vendor, "model": model, "family": family,
-                          "phase": "draft", "ok": res.get("ok", False),
-                          "status": res.get("status"), "ms": res.get("ms"),
-                          "error": res.get("error", ""), "parsed": bool(obj),
-                          "body_head": (res.get("body") or "")[:240].replace("\n", " ")})
-            if obj:
-                drafts.append({"vendor": vendor, "model": model, "family": family,
-                               "patch": obj})
-        final = None
-        if drafts:
-            if len(drafts) == 1:
-                final = drafts[0]
-            else:
-                anonymous = "\n\n".join(
-                    f"### CANDIDATE {chr(65 + i)}\n"
-                    + json.dumps(d["patch"], ensure_ascii=False)[:12000]
-                    for i, d in enumerate(drafts))
-                judge_prompt = (
-                    "Repository snapshot:\n\n" + context()[:16000]
-                    + "\n\nWork list:\n" + "\n".join(f"- {i}" for i in todo[:14])
-                    + "\n\nThe two candidates below were written independently, by different "
-                      "model families. Judge them: reject any file content that calls a "
-                      "function or imports a module the repository does not have, that changes "
-                      "working behaviour without need, or that leaves the work list unresolved. "
-                      "Return ONE merged patch in the same schema, keeping the strongest parts "
-                      "of both.\n\n" + anonymous)
-                families = {d["family"] for d in drafts}
-                pick = next((j for j in judges if j[2] not in families), judges[0])
-                res = ask(pick[0], pick[1], [{"role": "system", "content": SYSTEM},
-                                            {"role": "user", "content": judge_prompt}])
-                obj = json_of(text_of(res))
-                calls.append({"vendor": pick[0], "model": pick[1], "family": pick[2],
-                              "phase": "judge", "ok": res.get("ok", False),
-                              "status": res.get("status"), "ms": res.get("ms"),
-                              "error": res.get("error", ""), "parsed": bool(obj),
-                              "body_head": (res.get("body") or "")[:240].replace("\n", " ")})
-                final = drafts[0] if not obj else {"vendor": "judge-panel",
-                                                   "model": f"{pick[2]}:{pick[1]}",
-                                                   "patch": obj}
-        else:
-            final = None
-    else:
-        final = None
-        print("[ai] nothing on the work list; skipped the panel")
-
-    patch_report = {"candidate": None, "gate": None, "verification": None, "attempts": []}
-    if final:
-        for attempt in range(3):  # one draft, then up to two repair rounds
-            cand = final["patch"]
-            gate = gate_patch(cand)
-            entry = {"attempt": attempt + 1, "vendor": final["vendor"], "model": final["model"],
-                     "summary": str(cand.get("summary", ""))[:200],
-                     "paths": [f["path"] for f in gate["files"]],
-                     "gate": gate["problems"], "verified": None}
-            if not gate["ok"]:
-                patch_report["attempts"].append(entry)
-                if attempt >= 2:
-                    break
-                print("[gate] rejected before running; repair round")
-                repair = (question + "\n\nYour previous patch was rejected by the deterministic "
-                          "gate before it could run:\n" + "\n".join(gate["problems"])
-                          + "\nFix only those points (paths, size, secrets, empty files) and "
-                          "return the corrected complete patch in the same JSON schema.")
-                res = ask(final["vendor"], final["model"],
-                          [{"role": "system", "content": SYSTEM},
-                           {"role": "user", "content": repair}])
-                obj = json_of(text_of(res))
-                calls.append({"vendor": final["vendor"], "model": final["model"],
-                              "family": "repair-gate", "phase": "repair",
-                              "ok": res.get("ok", False), "status": res.get("status"),
-                              "ms": res.get("ms"), "error": res.get("error", ""),
-                              "parsed": bool(obj)})
-                if not obj:
-                    break
-                final = {"vendor": final["vendor"], "model": final["model"], "patch": obj}
+        feedback = ""
+        rejected = {}
+        for attempt in range(3):
+            final, problems = select_patch(panel, judges, question + feedback, calls, attempt)
+            if not final:
+                patch_report["gate"] = problems
+                patch_report["attempts"].append({"attempt": attempt + 1, "gate": problems,
+                                                 "verified": False})
+                feedback = "\nRejected. Correct these errors:\n" + "\n".join(problems)
                 continue
-            ver = apply_and_verify(gate["files"])
+            cand = final["patch"]
+            digest = patch_guard.patch_digest({f["path"]: f["content"] for f in cand["files"]})
+            if digest in rejected:
+                problems = ["unchanged files already failed verification"]
+                patch_report["gate"] = problems
+                patch_report["attempts"].append({"attempt": attempt + 1, "gate": problems,
+                                                 "verified": False})
+                feedback = rejected[digest] + "\nThe files are unchanged. Fix the cause above."
+                continue
+            gate = gate_patch(cand, verify_edits=True, require_tests=True)
+            entry = {"attempt": attempt + 1, "vendor": final["vendor"], "model": final["model"],
+                     "summary": cand["summary"][:200], "paths": [f["path"] for f in gate["files"]],
+                     "gate": gate["problems"]}
+            ver = apply_and_verify(gate["files"]) if gate["ok"] else {
+                "ok": False, "files": [], "results": [
+                    {"name": "edits", "rc": 1, "out": "\n".join(gate["problems"])}]}
             entry["verified"] = ver["ok"]
             entry["checks"] = [{"name": r["name"], "rc": r["rc"], "out": r["out"][-900:]}
                                for r in ver["results"]]
@@ -621,33 +653,21 @@ def main():
                                                          "out": r["out"][:1200]}
                                                         for r in ver["results"]]}
             if ver["ok"]:
-                (OUT / "patch.json").write_text(json.dumps(
-                    {"summary": cand.get("summary", ""),
-                     "risks": str(cand.get("risks", ""))[:600],
-                     "model": f"{final['vendor']}:{final['model']}",
-                     "files": gate["files"]}, ensure_ascii=False, indent=1))
+                approved = {"summary": cand["summary"], "risks": str(cand.get("risks", ""))[:600],
+                            "model": f"{final['vendor']}:{final['model']}", "files": gate["files"]}
+                patch_report["sha256"] = patch_guard.patch_digest(approved)
+                (OUT / "patch.json").write_text(json.dumps(approved, ensure_ascii=False, indent=1))
                 print(f"[gate] patch accepted: {ver['files']}")
                 break
             print(f"[gate] patch rejected by checks (attempt {attempt + 1}/3); repair round")
             failure = "\n\n".join(f"{r['name']} (rc={r['rc']}):\n{r['out'][-1200:]}"
                                    for r in ver["results"] if r["rc"] != 0)
-            repair = (question + "\n\nYour previous patch failed these checks. Read the "
-                      "error text below carefully, match the repository's real behaviour, "
-                      "and return the corrected complete patch in the same JSON schema.\n\n"
-                      + failure[:6000])
-            res = ask(final["vendor"], final["model"],
-                      [{"role": "system", "content": SYSTEM},
-                       {"role": "user", "content": repair}])
-            obj = json_of(text_of(res))
-            calls.append({"vendor": final["vendor"], "model": final["model"],
-                          "family": "repair", "phase": "repair",
-                          "ok": res.get("ok", False), "status": res.get("status"),
-                          "ms": res.get("ms"), "error": res.get("error", ""),
-                          "parsed": bool(obj),
-                          "body_head": (res.get("body") or "")[:240].replace("\n", " ")})
-            if not obj:
-                break
-            final = {"vendor": final["vendor"], "model": final["model"], "patch": obj}
+            feedback = ("\nRejected. Correct the failed checks in this previous proposal:\n"
+                        + json.dumps(final["proposal"], ensure_ascii=False)[:4000]
+                        + "\n" + failure[:4000] + "\nReturn a corrected patch in the same schema.")
+            if any(r["rc"] == 1 and r["name"] in ("syntax", "ruff_changed", "unit_tests", "patch_tests")
+                   for r in ver["results"]):
+                rejected[digest] = feedback
 
     report = {
         "kind": "code-agent",

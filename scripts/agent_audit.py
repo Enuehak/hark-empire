@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Auto agent · 블라인드 이종(異種) AI 감사 패널.
 
 무엇을 하나
@@ -23,6 +22,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+from agent_code import json_of, text_of
 
 ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[1]).resolve()
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -115,37 +116,15 @@ def github_catalog():
             data = json.loads(r.read(400000).decode("utf-8", "replace"))
     except Exception:  # noqa: BLE001
         return []
-    rows = data if isinstance(data, list) else (data.get("models") or data.get("data") or [])
+    if isinstance(data, dict):
+        data = data.get("models") or data.get("data")
+    rows = data if isinstance(data, list) else []
     ids = []
     for row in rows:
         mid = row.get("id") or row.get("name") if isinstance(row, dict) else row
         if isinstance(mid, str) and "/" in mid:
             ids.append(mid)
     return ids
-
-
-def text_of(res):
-    if not res.get("ok"):
-        return ""
-    try:
-        return json.loads(res["body"])["choices"][0]["message"]["content"] or ""
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def json_of(text):
-    if not text:
-        return None
-    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
-    cand = fence.group(1) if fence else text
-    for chunk in (cand, cand[cand.find("{"):cand.rfind("}") + 1]):
-        try:
-            obj = json.loads(chunk)
-            if isinstance(obj, dict):
-                return obj
-        except Exception:  # noqa: BLE001
-            continue
-    return None
 
 
 def panel():
@@ -282,20 +261,34 @@ def run_audit(ui, probe, max_models=6):
     facts = facts_from(ui or {}, probe or {})
     question = prompt_for(facts)
     calls, verdicts = [], []
+    voted = set()
     for vendor, model, family in panel()[:max_models]:
-        res = ask(vendor, model, [{"role": "system", "content": SYSTEM},
-                                  {"role": "user", "content": question}])
+        if family.casefold() in voted:
+            continue
+        try:
+            res = ask(vendor, model, [{"role": "system", "content": SYSTEM},
+                                      {"role": "user", "content": question}])
+        except (OSError, ValueError) as exc:
+            res = {"ok": False, "error": type(exc).__name__}
+        if not isinstance(res, dict):
+            res = {"ok": False, "error": "invalid response"}
         obj = json_of(text_of(res))
         score = None
-        if obj:
+        if (obj and not isinstance(obj.get("score"), bool)
+                and isinstance(obj.get("deductions", []), list)
+                and all(isinstance(item, dict) for item in obj.get("deductions", []))
+                and isinstance(obj.get("strengths", []), list)):
             try:
-                score = max(0, min(100, int(float(obj.get("score")))))
-            except Exception:  # noqa: BLE001
+                value = float(obj.get("score"))
+                if 0 <= value <= 100:
+                    score = int(value)
+            except (ValueError, TypeError, OverflowError):
                 score = None
         calls.append({"vendor": vendor, "model": model, "family": family,
                       "ok": bool(obj) and score is not None, "status": res.get("status"),
-                      "ms": res.get("ms"), "error": res.get("error", "")[:80]})
+                      "ms": res.get("ms"), "error": str(res.get("error") or "")[:80]})
         if score is not None:
+            voted.add(family.casefold())
             verdicts.append({"family": family, "model": model, "score": score,
                              "deductions": [normalize_deduction(d)
                                             for d in (obj.get("deductions") or [])[:5]],
@@ -312,19 +305,18 @@ def run_audit(ui, probe, max_models=6):
                 continue
             cur = merged.setdefault(key, {"item": d["item"], "why": d["why"], "fix": d["fix"],
                                           "votes": 0, "families": []})
-            cur["votes"] += 1
             if v["family"] not in cur["families"]:
                 cur["families"].append(v["family"])
+                cur["votes"] += 1
             if not cur["fix"] and d["fix"]:
                 cur["fix"] = d["fix"]
     deductions = sorted(merged.values(), key=lambda x: (-x["votes"], x["item"]))[:8]
     kind = route(deductions) if deductions else None
     actions = []
     if deductions:
-        prompt = ("블라인드 이종 AI 감사 패널(중앙값 %s/100)이 실측으로 지적한 항목입니다. "
+        prompt = (f"블라인드 이종 AI 감사 패널(중앙값 {median}/100)이 실측으로 지적한 항목입니다. "
                   "기존 디자인·동작 토대는 유지하고, 고친 뒤 jake-agent의 마틸다 100점 게이트를 "
                   "통과시켜 주세요. 변경은 /ext-mcp patch 브리지 규칙을 따릅니다.\n\n"
-                  % median
                   + "\n".join(f"- {d['item']}: {d['why']} → {d['fix']}" for d in deductions[:6])
                   + f"\n\n측정 원본: {json.dumps(facts['ui_audit'], ensure_ascii=False)[:1200]}")
         actions.append({"kind": kind,
@@ -348,8 +340,8 @@ def run_audit(ui, probe, max_models=6):
     }
     (OUT / "audit-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
     lines = ["### 블라인드 이종 AI 감사", "",
-             f"- 패널 {len(verdicts)}/{len(calls)} 응답 · 중앙값 **{median}/100** "
-             f"(최저 {report['min']} / 최고 {report['max']})",
+             (f"- 패널 {len(verdicts)}/{len(calls)} 응답 · 중앙값 **{median}/100** "
+             f"(최저 {report['min']} / 최고 {report['max']})"),
              "- 모델: " + ", ".join(f"{v['family']} {v['score']}" for v in verdicts)]
     if deductions:
         lines += ["", "| 감점 | 근거 | 수정안 | 표 |", "|---|---|---|---|"]
@@ -371,15 +363,15 @@ def main():
         if hits:
             try:
                 ui[view] = json.loads(hits[0].read_text())
-            except Exception:  # noqa: BLE001
-                pass
+            except (ValueError, OSError) as exc:
+                print(f"[warn] {art} report unavailable: {exc}")
     probe = {}
     hits = sorted(Path("artifacts").glob("**/api-probe/**/probe-report.json"))
     if hits:
         try:
             probe = json.loads(hits[0].read_text())
-        except Exception:  # noqa: BLE001
-            pass
+        except (ValueError, OSError) as exc:
+            print(f"[warn] probe report unavailable: {exc}")
     run_audit(ui, probe)
 
 

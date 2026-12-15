@@ -3,9 +3,8 @@
 ask()는 벤더별 분기(github / pollinations / 그 외)와 토큰 유무 분기를 가진다.
 네트워크·subprocess 없이 monkeypatch로 _post 호출 인자와 반환값만 고정한다.
 """
-import pytest
-
 import agent_code
+import pytest
 
 
 @pytest.fixture

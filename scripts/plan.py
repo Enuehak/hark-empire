@@ -1,12 +1,15 @@
 """Split targets across up to 4 workers and clamp the timeout. Writes matrix + timeout to GITHUB_OUTPUT."""
-import json, os, re
+import json
+import os
+import re
+
 raw = os.environ.get("TARGETS", "") or ""
 items = [t.strip() for t in re.split(r"[\n,]+", raw) if t.strip()]
 if not items and os.environ.get("DEFAULT_TARGETS"):
     items = [t.strip() for t in re.split(r"[\n,]+", os.environ["DEFAULT_TARGETS"]) if t.strip()]
 try:
     to = int(float(os.environ.get("TIMEOUT") or 20))
-except ValueError:
+except (ValueError, OverflowError):
     to = 20
 to = max(1, min(60, to))
 n = max(1, min(4, len(items)))

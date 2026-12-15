@@ -50,9 +50,9 @@ def test_nested_braces_inside_a_fence(agent_audit):
     assert agent_audit.json_of("```json\n{\"a\": {\"b\": {\"c\": 1}}}\n```") == {"a": {"b": {"c": 1}}}
 
 
-def test_first_fence_wins_when_there_are_two(agent_audit):
+def test_two_different_fenced_answers_are_ambiguous_and_refused(agent_audit):
     text = "```json\n{\"a\": 1}\n```\n```json\n{\"b\": 2}\n```"
-    assert agent_audit.json_of(text) == {"a": 1}
+    assert agent_audit.json_of(text) is None  # a guess between two answers must not become a vote
 
 
 def test_object_embedded_in_prose_without_a_fence(agent_audit):
@@ -78,9 +78,8 @@ def test_top_level_non_objects_never_come_back_as_dicts(agent_audit, text):
     assert agent_audit.json_of(text) is None
 
 
-def test_non_string_input_that_is_truthy_raises_type_error(agent_audit):
-    with pytest.raises(TypeError):
-        agent_audit.json_of(5)
+def test_non_string_input_that_is_truthy_gives_none(agent_audit):
+    assert agent_audit.json_of(5) is None  # a malformed provider reply must not crash the panel
 
 
 def test_large_answer_is_handled(agent_audit):
@@ -88,9 +87,9 @@ def test_large_answer_is_handled(agent_audit):
     assert len(agent_audit.json_of(body)["items"]) == 200_000
 
 
-def test_array_answer_falls_back_to_the_object_inside_it(agent_audit):
-    """agent_audit keeps scanning after a non-object chunk, so [{...}] yields the inner object."""
-    assert agent_audit.json_of('[{"a": 1}]') == {"a": 1}
+def test_array_answer_is_not_unwrapped_into_an_object(agent_audit):
+    """The schema asks for one object; an array around it is a malformed answer."""
+    assert agent_audit.json_of('[{"a": 1}]') is None
 
 
 def test_scalar_answers_still_give_none_after_the_fallback_scan(agent_audit):

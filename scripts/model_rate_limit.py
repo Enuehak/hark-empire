@@ -1,12 +1,14 @@
 """In-process rolling token budget and bounded retries for model evaluation."""
-from collections import deque
-from datetime import timezone
-from email.utils import parsedate_to_datetime
-from math import isfinite
 import random
 import time
+from collections import deque
+from datetime import timedelta, timezone
+from email.utils import parsedate_to_datetime
+from math import isfinite
+from threading import Condition
 
 WINDOW_SECONDS = 60
+UTC = timezone(timedelta(0))
 MAX_RETRIES = 2
 MAX_RETRY_DELAY = 60
 MAX_COMPLETION_TOKENS = 512
@@ -26,64 +28,85 @@ def _checked_tokens(tokens):
 
 class TokenBudget:
     def __init__(self, tokens_per_minute, *, clock=time.monotonic, sleep=time.sleep):
-        if tokens_per_minute < 1:
+        if _checked_tokens(tokens_per_minute) < 1:
             raise ValueError("MODEL_TPM must be positive")
         self.limit = tokens_per_minute
         self.clock = clock
         self.sleep = sleep
         self.charges = deque()
         self.used = 0
+        self._condition = Condition()
+        self._in_flight = 0
 
-    def wait_for_capacity(self, tokens):
+    def wait_for_capacity(self, tokens, *, reserve=False):
         tokens = _checked_tokens(tokens)
         if tokens > self.limit:
             raise ValueError(f"Estimated request cost ({tokens}) exceeds MODEL_TPM ({self.limit})")
         while True:
-            now = self.clock()
-            while self.charges and self.charges[0][0] <= now:
-                _, expired = self.charges.popleft()
-                self.used -= expired
-            if self.used + tokens <= self.limit:
-                return
-            self.sleep(self.charges[0][0] - now)
+            with self._condition:
+                now = self.clock()
+                while self.charges and self.charges[0][0] <= now:
+                    _, expired = self.charges.popleft()
+                    self.used -= expired
+                if self.used + self._in_flight + tokens <= self.limit:
+                    if reserve:
+                        self._in_flight += tokens
+                    return
+                if not self.charges:
+                    self._condition.wait()
+                    continue
+                delay = self.charges[0][0] - now
+            self.sleep(delay)
 
-    def charge(self, tokens):
-        # Charge every attempt from completion, even on errors. This budget has one caller.
+    def charge(self, tokens, *, reserved=False):
+        # Transfer the reservation into a full window from completion, including errors.
         # A negative charge would credit the window and let later requests skip the wait.
         tokens = _checked_tokens(tokens)
-        self.charges.append((self.clock() + WINDOW_SECONDS, tokens))
-        self.used += tokens
+        with self._condition:
+            if reserved:
+                if tokens > self._in_flight:
+                    raise ValueError("charge exceeds the reservation")
+                self._in_flight -= tokens
+            self.charges.append((self.clock() + WINDOW_SECONDS, tokens))
+            self.used += tokens
+            self._condition.notify_all()
 
 
 def request_cost(messages):
     # UTF-8 bytes plus framing and completion allowance. An estimate, not provider tokenization.
-    return MAX_COMPLETION_TOKENS + 32 + sum(16 + len(m["content"].encode("utf-8")) for m in messages)
+    cost = MAX_COMPLETION_TOKENS + 32
+    for message in messages:
+        content = message.get("content")
+        cost += 16
+        if isinstance(content, str):
+            cost += len(content.encode("utf-8"))
+    return cost
 
 
 def retry_after_seconds(value, *, now=time.time):
-    if not value or isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (str, float, int)):
         return None
     try:
         delay = float(value)
         return delay if isfinite(delay) and delay >= 0 else None
-    except ValueError:
+    except (ValueError, OverflowError):
         try:
             when = parsedate_to_datetime(value)
             if when.tzinfo is None:
-                when = when.replace(tzinfo=timezone.utc)
+                when = when.replace(tzinfo=UTC)
             return max(0.0, when.timestamp() - now())
-        except (ValueError, TypeError, OverflowError, OSError):
+        except (ValueError, TypeError, OverflowError, OSError, AttributeError):
             return None
 
 
 def post_with_budget(send, budget, tokens, *, sleep=time.sleep, jitter=random.uniform):
     for attempt in range(MAX_RETRIES + 1):
-        budget.wait_for_capacity(tokens)
+        budget.wait_for_capacity(tokens, reserve=True)
         try:
             response = send()
         finally:
-            budget.charge(tokens)
-        if response.status_code != 429 or attempt == MAX_RETRIES:
+            budget.charge(tokens, reserved=True)
+        if response.status_code not in (429, 503) or attempt == MAX_RETRIES:
             return response
         delay = retry_after_seconds(response.headers.get("Retry-After"))
         if delay is None:

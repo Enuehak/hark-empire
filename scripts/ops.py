@@ -1,14 +1,32 @@
 """보안·인프라부: URL targets -> uptime/latency/TLS checks. Repo targets (github URL[#branch], or 'self' = this repo)
 -> pip-audit, npm audit, gitleaks (redacted), docker build test (no push)."""
-import hashlib, json, os, re, socket, ssl, subprocess, time, pathlib, statistics, datetime, urllib.parse
-from common import OUT, TASK, TARGETS, finish
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import re
+import socket
+import ssl
+import statistics
+import subprocess
+import time
+import urllib.parse
+
+from common import OUT, TARGETS, finish
+
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True)
+UTC = datetime.timezone(datetime.timedelta(0))  # Also works on Python 3.10.
 TLS_WARN_DAYS = 14  # 인증서 만료 D-14 이내면 경고
 
 
 def tls_days_left(not_after, now=None):
-    """만료까지 남은 일수(내림). not_after 와 now 는 둘 다 UTC naive datetime."""
-    now = now or datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    """만료까지 남은 일수(내림). naive/aware datetime 을 모두 받아 UTC naive 로 맞춰 비교한다."""
+    now = now or datetime.datetime.now(UTC)
+    if now.tzinfo is not None:
+        now = now.astimezone(UTC).replace(tzinfo=None)
+    if not_after.tzinfo is not None:
+        not_after = not_after.astimezone(UTC).replace(tzinfo=None)
     return (not_after - now).days
 
 
@@ -38,7 +56,7 @@ def parse_pip_audit(out):
     try:
         deps = json.loads(out[out.find("{"):]).get("dependencies", [])
         return {"vulns": sum(len(d.get("vulns", [])) for d in deps), "packages": len(deps), "parsed": True}
-    except Exception:
+    except (AttributeError, ValueError, TypeError):
         return {"vulns": 0, "packages": 0, "parsed": False}
 
 
@@ -49,11 +67,11 @@ def parse_npm_audit(out):
         if not isinstance(meta, dict):
             return {"counts": {}, "parsed": False}
         return {"counts": {k: v for k, v in meta.items() if isinstance(v, int) and not isinstance(v, bool)}, "parsed": True}
-    except Exception:
+    except (AttributeError, ValueError, TypeError):
         return {"counts": {}, "parsed": False}
 def sh(cmd, cwd=None, log=None, timeout=900):
     t0 = time.time()
-    try: p = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout); rc, out = p.returncode, p.stdout + p.stderr
+    try: p = subprocess.run(cmd, shell=True, cwd=cwd, check=False, capture_output=True, text=True, timeout=timeout); rc, out = p.returncode, p.stdout + p.stderr
     except subprocess.TimeoutExpired: rc, out = 124, "timeout"
     if log: (LOGS / log).write_text(out[-200000:])
     return rc, int(time.time() - t0), out
@@ -76,7 +94,7 @@ def http_check(url, n=5):
             with socket.create_connection((u.hostname, u.port or 443), timeout=10) as s, ctx.wrap_socket(s, server_hostname=u.hostname) as ss:
                 exp = datetime.datetime.strptime(ss.getpeercert()["notAfter"], "%b %d %H:%M:%S %Y %Z")
                 res["tls_expires"] = exp.isoformat(); res["tls_days_left"] = tls_days_left(exp); res["tls_status"] = tls_status(res["tls_days_left"])
-        except Exception as e: res["tls_error"] = str(e)[:200]
+        except (OSError, ValueError, KeyError, TypeError) as e: res["tls_error"] = str(e)[:200]
     return res
 def target_tag(t):
     """타깃 문자열의 8자 해시 — 이름만 같은 다른 저장소와 클론 경로·로그·docker 태그가 겹치지 않게 한다."""
@@ -95,7 +113,7 @@ def repo_scan(t):
     r = {"target": t}; P = pathlib.Path(d)
     rc, s, out = sh(f"gitleaks detect --source {d} --redact --no-banner --report-format json --report-path {LOGS}/{name}_gitleaks.json", log=f"{name}_gitleaks.log", timeout=600)
     try: r["gitleaks_findings"] = len(json.loads(pathlib.Path(f"{LOGS}/{name}_gitleaks.json").read_text() or "[]"))
-    except Exception: r["gitleaks_findings"] = None
+    except (OSError, ValueError, TypeError): r["gitleaks_findings"] = None
     r["gitleaks_rc"] = rc
     reqs = [str(x) for x in P.rglob("requirements*.txt") if "node_modules" not in str(x)][:5]
     if reqs or (P / "pyproject.toml").exists():

@@ -1,5 +1,7 @@
 import json
+
 from common import OUT, finish
+
 raw = json.loads((OUT / "qa_raw.json").read_text()) if (OUT / "qa_raw.json").exists() else {}
 tests = raw.pop("_tests", []); md = []
 p = sum(t["outcome"] == "passed" for t in tests); f = sum(t["outcome"] == "failed" for t in tests)

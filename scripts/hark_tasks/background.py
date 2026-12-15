@@ -36,14 +36,18 @@ def bg_status(job_id: str) -> JobStatus:
         return _jobs[job_id]
 
 
+async def _resolve(awaitable):
+    return await awaitable
+
+
 def _run(job_id: str, work: Callable, label: str) -> None:
     with _lock:
         _jobs[job_id] = JobStatus("running")
 
     try:
         result = work()
-        if inspect.iscoroutine(result):
-            result = asyncio.run(result)
+        if inspect.isawaitable(result):
+            result = asyncio.run(_resolve(result))
     except BaseException as exc:  # noqa: BLE001 - cancelled jobs must also reach a terminal state
         # An exception text or a return value can contain credentials.
         status = JobStatus("failed", error=type(exc).__name__)
@@ -52,7 +56,7 @@ def _run(job_id: str, work: Callable, label: str) -> None:
 
     try:
         append_memory(f"{label} [{job_id}] {status.state}")
-    except (OSError, ValueError, RuntimeError) as exc:
+    except Exception as exc:  # noqa: BLE001 - logging must never leave a job running
         status = replace(status, memory_error=type(exc).__name__)
 
     with _lock:

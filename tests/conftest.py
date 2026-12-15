@@ -1,4 +1,10 @@
-import json, os, re, pathlib, pytest
+import json
+import os
+import pathlib
+import re
+
+import pytest
+
 OUT = pathlib.Path(os.environ.get("OUT_DIR", "out")); (OUT / "shots").mkdir(parents=True, exist_ok=True)
 URLS = [t.strip() for t in re.split(r"[\n,]+", os.environ.get("SHARD_TARGETS", "")) if t.strip()]
 EXPECT = [l.split(":", 1)[1].strip() for l in os.environ.get("TASK", "").splitlines() if l.lower().startswith("expect:")]

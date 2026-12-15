@@ -30,6 +30,18 @@ def finished(job_id):
     pytest.fail("job did not finish")
 
 
+def test_custom_awaitable_runs_to_completion_despite_logging_error(monkeypatch):
+    class Answer:
+        def __await__(self):
+            yield from ()
+            return 42
+
+    monkeypatch.setattr(background, "append_memory", Mock(side_effect=TypeError("disk")))
+    status = finished(bg_spawn(Answer))
+    assert status.state == "succeeded" and status.result == 42
+    assert status.memory_error == "TypeError"
+
+
 def test_reply_precedes_work_and_spawn_returns_while_running(memory):
     replies = []
     started = threading.Event()
