@@ -10,6 +10,49 @@ def test_prefers_coding_models_without_duplicate_publishers():
     assert code.pick_panel(iter(catalog)) == ["openai/mini", "meta/llama", "mistralai/code"]
 
 
+def test_pick_panel_normalizes_case_and_whitespace_before_selecting():
+    catalog = [
+        " OPENAI/Mini ",
+        "openai/GPT-4o",
+        " META/Llama ",
+        "MISTRAL-AI/Codestral ",
+        "mistralai/Other",
+        "COHERE/Chat",
+        "DEEPSEEK/Reasoner",
+    ]
+    assert code.pick_panel(catalog) == [
+        "OPENAI/Mini",
+        "META/Llama",
+        "MISTRAL-AI/Codestral",
+        "COHERE/Chat",
+        "DEEPSEEK/Reasoner",
+    ]
+
+
+def test_pick_panel_filters_model_families_case_insensitively():
+    catalog = [
+        "OPENAI/EMBED-Text",
+        "META/RERANK",
+        "MISTRALAI/WhIsPeR-Large",
+        "COHERE/TTS",
+        "OPENAI/Chat",
+        "META/Llama",
+    ]
+    assert code.pick_panel(catalog) == ["OPENAI/Chat", "META/Llama"]
+
+
+def test_pick_panel_ignores_malformed_and_unknown_publishers():
+    catalog = [
+        "openai",
+        "/orphan",
+        "unknown/code",
+        "openai/",
+        "openai/mini",
+        "mistral-ai/codestral",
+    ]
+    assert code.pick_panel(catalog) == ["openai/mini", "mistral-ai/codestral"]
+
+
 def test_empty_catalog_is_handled_without_attempting_a_vote():
     assert code.pick_panel([]) == []
     assert code.select_patch([], [], "", [], 0)[0] is None
