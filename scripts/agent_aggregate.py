@@ -92,8 +92,9 @@ def run(cmd, cwd=ROOT, timeout=600, env=None, isolated=False):
     base = {**os.environ, "PYTHONPATH": os.pathsep.join(
         ["scripts", os.environ.get("PYTHONPATH", "")]).strip(os.pathsep)}
     try:
-        p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, check=False, capture_output=True,
-                           text=True, timeout=timeout, env=env if isolated else {**base, **(env or {})})
+        p = patch_guard.run_group(
+            cmd, shell=isinstance(cmd, str), cwd=cwd, timeout=timeout,
+            env=env if isolated else {**base, **(env or {})})
         return {"rc": p.returncode, "out": (p.stdout + p.stderr)[-4000:],
                 "ms": int((time.monotonic() - t0) * 1000)}
     except Exception as e:  # noqa: BLE001

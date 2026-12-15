@@ -187,8 +187,8 @@ def run(cmd, cwd=ROOT, timeout=600, env=None, isolated=False):
     env = env if isolated else {**os.environ, "PYTHONPATH": os.pathsep.join(
         ["scripts", os.environ.get("PYTHONPATH", "")]).strip(os.pathsep)}
     try:
-        p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, check=False, capture_output=True,
-                           text=True, timeout=timeout, env=env)
+        p = patch_guard.run_group(cmd, shell=isinstance(cmd, str), cwd=cwd,
+                                  timeout=timeout, env=env)
         return {"cmd": cmd if isinstance(cmd, str) else " ".join(cmd), "rc": p.returncode,
                 "out": (p.stdout + p.stderr)[-6000:], "ms": int((time.monotonic() - t0) * 1000)}
     except subprocess.TimeoutExpired:
