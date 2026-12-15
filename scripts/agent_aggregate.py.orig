@@ -699,6 +699,17 @@ def dominant_failure_cause(records):
     return cause if top else None
 
 
+def retryable_failure_count(records):
+    """Count failed shard records whose cause looks transient.
+
+    Timeout and network failures are worth a retry; selector mismatches
+    and unknown errors are not. Pure and total: non-dict records and
+    successful records are skipped, never raises.
+    """
+    counts = failure_cause_counts(records)
+    return counts["timeout"] + counts["network"]
+
+
 def capped_lines(items, cap=8):
     """First ``cap`` items as markdown bullets, noting how many were cut."""
     items = list(items or [])
