@@ -1367,3 +1367,29 @@ def count_shards_by_kind(shards) -> dict:
         key = kind.strip() if isinstance(kind, str) and kind.strip() else "unknown"
         counts[key] = counts.get(key, 0) + 1
     return counts
+
+
+def top_error_shards(shards, limit=3) -> list:
+    """오류 finding 이 많은 샤드부터 최대 ``limit`` 개를 순위 목록으로 반환한다.
+
+    각 항목은 ``{"shard": 이름, "errors": 오류 수, "warnings": 경고 수}`` 이며,
+    오류 수 내림차순, 경고 수 내림차순, 이름 오름차순으로 정렬한다. 오류와
+    경고가 모두 0인 샤드는 제외한다. ``shards`` 가 list/tuple 이 아니거나
+    원소가 dict 가 아니면 무시하고, ``limit`` 이 양의 정수가 아니면
+    (bool 포함) 빈 목록을 반환한다. 입력은 변경하지 않는다.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        return []
+    items = list(shards) if isinstance(shards, (list, tuple)) else []
+    ranked = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        findings = record_findings(item)
+        errors = sum(1 for f in findings if severity_of(f) == "error")
+        warnings = sum(1 for f in findings if severity_of(f) == "warn")
+        if errors == 0 and warnings == 0:
+            continue
+        ranked.append({"shard": record_name(item), "errors": errors, "warnings": warnings})
+    ranked.sort(key=lambda row: (-row["errors"], -row["warnings"], row["shard"]))
+    return ranked[:limit]
