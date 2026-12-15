@@ -1480,10 +1480,11 @@ def main() -> int:
 def finding_severity_counts(shards: list) -> dict:
     """샤드 findings의 severity별 개수(error/warn/other). 깨진 레코드는 건너뛴다."""
     counts = {"error": 0, "warn": 0, "other": 0}
-    for rec in shards or []:
+    for rec in shards if isinstance(shards, (list, tuple)) else []:
         if not isinstance(rec, dict):
             continue
-        for item in rec.get("findings") or []:
+        findings = rec.get("findings")
+        for item in findings if isinstance(findings, (list, tuple)) else []:
             if not isinstance(item, dict):
                 continue
             severity = item.get("severity")
