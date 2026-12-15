@@ -602,5 +602,39 @@ def main():
     print(md)
 
 
+# ---------------------------------------------------------- shard failure causes
+_FAILURE_CAUSES = (
+    ("timeout", ("timeout", "timed out", "타임아웃", "시간 초과")),
+    ("network", ("connection", "dns", "econn", "network", "네트워크", "연결")),
+    ("selector", ("selector", "not found", "no such element", "셀렉터", "요소 없음")),
+)
+
+
+def classify_failure(text):
+    """Classify a shard failure message: timeout/network/selector/other.
+
+    Pure and total: non-str or empty input is "other", never raises, so a
+    malformed shard record cannot kill the aggregate report.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return "other"
+    low = text.lower()
+    for cause, needles in _FAILURE_CAUSES:
+        if any(n in low for n in needles):
+            return cause
+    return "other"
+
+
+def failure_cause_counts(records):
+    """Count failure causes over shard records (dicts with error/detail)."""
+    counts = {"timeout": 0, "network": 0, "selector": 0, "other": 0}
+    for rec in records or []:
+        if not isinstance(rec, dict) or rec.get("ok"):
+            continue
+        text = rec.get("error") or rec.get("detail") or ""
+        counts[classify_failure(text)] += 1
+    return counts
+
+
 if __name__ == "__main__":
     main()
