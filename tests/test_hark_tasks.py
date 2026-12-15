@@ -746,3 +746,33 @@ def test_grid_helpers_reject_bad_interval_and_mixed_awareness():
         next_run_after(anchor, timedelta(minutes=30), anchor.replace(tzinfo=None))
     with pytest.raises(TypeError):
         missed_runs("2026-12-15", timedelta(minutes=30), anchor)
+
+
+# --- memory entry parsing (pure inverse of append_memory's line format) ---
+from hark_tasks.memory import parse_memory_entry
+
+
+def test_parse_memory_entry_round_trips_appended_line(memory):
+    append_memory("주간 보고서 완료")
+    line = memory.read_text(encoding="utf-8")
+    timestamp, summary = parse_memory_entry(line)
+    assert summary == "주간 보고서 완료"
+    assert timestamp.tzinfo is not None
+    assert timestamp.utcoffset() == timedelta(0)
+
+
+def test_parse_memory_entry_accepts_z_suffix_and_empty_summary():
+    timestamp, summary = parse_memory_entry("- 2026-12-15T18:00:00Z ")
+    assert timestamp == datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    assert summary == ""
+    _, summary = parse_memory_entry("- 2026-12-15T18:00:00+09:00 여러 단어 요약")
+    assert summary == "여러 단어 요약"
+
+
+def test_parse_memory_entry_rejects_malformed_lines():
+    for bad in ("", "2026-12-15T18:00:00+00:00 요약", "- ", "- 어제 요약",
+                "- 2026-12-15T18:00:00 요약"):
+        with pytest.raises(ValueError):
+            parse_memory_entry(bad)
+    with pytest.raises(TypeError):
+        parse_memory_entry(None)
