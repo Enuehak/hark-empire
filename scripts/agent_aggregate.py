@@ -761,6 +761,27 @@ def latency_summary(records):
             "median": median, "max": values[-1]}
 
 
+def status_counts(results):
+    """Count probe results by HTTP status class (2xx/3xx/4xx/5xx/unknown).
+
+    Pure and total: non-dict records are skipped and a missing, bool or
+    non-int ``status`` counts as ``unknown``, so a malformed probe record
+    cannot kill the aggregate report. All five keys are always present.
+    """
+    counts = {"2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0, "unknown": 0}
+    for rec in results or []:
+        if not isinstance(rec, dict):
+            continue
+        status = rec.get("status")
+        if isinstance(status, bool) or not isinstance(status, int):
+            counts["unknown"] += 1
+        elif 200 <= status < 600:
+            counts[f"{status // 100}xx"] += 1
+        else:
+            counts["unknown"] += 1
+    return counts
+
+
 if __name__ == "__main__":
     main()
 
