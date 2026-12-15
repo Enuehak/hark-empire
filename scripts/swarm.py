@@ -1120,6 +1120,16 @@ def shard_kind_counts(shards: list) -> dict:
     return dict(sorted(counts.items()))
 
 
+def failed_shard_names(shards: list) -> list:
+    """실패 샤드 이름 목록(정렬·중복 제거). 비dict·이름 없는 레코드는 건너뜀."""
+    names = {
+        rec["shard"] for rec in (shards or [])
+        if isinstance(rec, dict) and not rec.get("ok")
+        and isinstance(rec.get("shard"), str) and rec["shard"].strip()
+    }
+    return sorted(names)
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
