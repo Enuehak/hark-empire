@@ -1271,3 +1271,25 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def shard_severity_counts(shards: list) -> dict:
+    """샤드 findings를 severity(error/warn/그 외)별로 집계한다. 순수 함수, 예외 없음.
+
+    비dict 샤드·findings, findings가 list가 아닌 경우는 건너뛰고,
+    severity 누락·비문자열·알 수 없는 값은 "other"로 센다.
+    """
+    counts = {"error": 0, "warn": 0, "other": 0}
+    for rec in shards or []:
+        if not isinstance(rec, dict):
+            continue
+        findings = rec.get("findings")
+        if not isinstance(findings, list):
+            continue
+        for f in findings:
+            if not isinstance(f, dict):
+                continue
+            sev = f.get("severity")
+            sev = sev.strip().lower() if isinstance(sev, str) else ""
+            counts[sev if sev in counts else "other"] += 1
+    return counts

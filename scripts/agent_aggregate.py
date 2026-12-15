@@ -645,5 +645,20 @@ def capped_lines(items, cap=8):
     return lines
 
 
+def dominant_failure_cause(records):
+    """Most common shard failure cause as ``(cause, count, share)``.
+
+    Pure and total: returns ``None`` when there are no failures (including
+    ``None``/empty/ok-only records). Ties keep the counts order
+    (timeout, network, selector, other); ``share`` is count/total in (0, 1].
+    """
+    counts = failure_cause_counts(records)
+    total = sum(counts.values())
+    if not total:
+        return None
+    cause, count = max(counts.items(), key=lambda item: item[1])
+    return (cause, count, count / total)
+
+
 if __name__ == "__main__":
     main()
