@@ -1110,6 +1110,16 @@ def load_shards(artifacts: Path, skipped: list | None = None) -> list:
     return out
 
 
+def shard_kind_counts(shards: list) -> dict:
+    """샤드 종류별 개수. 비dict·kind 누락 레코드는 unknown으로 세고 예외 없음."""
+    counts: dict[str, int] = {}
+    for rec in shards if isinstance(shards, (list, tuple)) else []:
+        kind = rec.get("kind") if isinstance(rec, dict) else None
+        kind = kind.strip() if isinstance(kind, str) and kind.strip() else "unknown"
+        counts[kind] = counts.get(kind, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
