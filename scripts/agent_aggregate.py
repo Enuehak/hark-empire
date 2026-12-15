@@ -684,3 +684,25 @@ def finding_severity_tally(records):
 
 if __name__ == "__main__":
     main()
+
+
+def surface_status_counts(records):
+    """Count governed-surface probe rows by status.
+
+    Pure and total: non-dict rows are skipped; ``ok is True`` counts as
+    ``ok``, ``ok is False`` as ``down``, and anything else (missing or
+    non-bool ``ok``) as ``unknown`` so a malformed probe row is visible
+    instead of silently counted as healthy or down. Never raises.
+    """
+    counts = {"ok": 0, "down": 0, "unknown": 0, "total": 0}
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        counts["total"] += 1
+        if rec.get("ok") is True:
+            counts["ok"] += 1
+        elif rec.get("ok") is False:
+            counts["down"] += 1
+        else:
+            counts["unknown"] += 1
+    return counts

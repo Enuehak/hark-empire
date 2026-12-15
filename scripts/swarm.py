@@ -1285,3 +1285,12 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def shard_ok_ratio(shards) -> float:
+    """샤드 목록에서 ok=True 비율(0.0~1.0)을 반환한다. 빈 목록·비정상 항목은 0으로 센다."""
+    items = list(shards) if isinstance(shards, (list, tuple)) else []
+    if not items:
+        return 0.0
+    ok = sum(1 for item in items if isinstance(item, dict) and item.get("ok") is True)
+    return ok / len(items)
