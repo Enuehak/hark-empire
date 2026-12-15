@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Auto agent · live UI + function audit (read-only).
 
 Loads every public page of the jake-agent surface in a real Chromium and measures what
@@ -10,12 +9,13 @@ The exit code stays 0 even when a page is red: the coding half of the run still 
 happen, so the caller reads out/ui-report.json for "score" / "passed" / "issues".
 
 Env:
-  SITE_BASE      site root (default https://023a228e.nip.io)
+  SITE_BASE      site root (default https://jakebot.v6.army)
   UI_VIEWPORTS   desktop | mobile | both (default both)
   UI_PAGES       optional pages, one "label|/path" per line (default home/chat/workers/mc)
   OUT_DIR        output directory (default out)
 """
 import json
+import math
 import os
 import re
 import time
@@ -27,7 +27,7 @@ OUT = Path(os.environ.get("OUT_DIR", "out"))
 OUT.mkdir(parents=True, exist_ok=True)
 SCREENS = OUT / "screens"
 SCREENS.mkdir(parents=True, exist_ok=True)
-BASE = (os.environ.get("SITE_BASE") or "https://023a228e.nip.io").rstrip("/")
+BASE = (os.environ.get("SITE_BASE") or "https://jakebot.v6.army").rstrip("/")
 UA = "hark-auto-agent/1.0 (+github actions)"
 DESKTOP = {"width": 1440, "height": 900}
 MOBILE = {"width": 390, "height": 844}
@@ -36,8 +36,10 @@ MOBILE_UA = (
     "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 )
 DEFAULT_PAGES = [("home", "/"), ("chat", "/workspace/chats/new"),
-                 ("workers", "/models/workers"), ("mc", "/mc/")]
-MARKERS = {"home": "DeerFlow", "chat": "DeerFlow", "workers": "Worker", "mc": "LIVE"}
+                 ("workers", "/models/workers"), ("mc", "/mc/"),
+                 ("relay", "/relay"), ("handoff", "/relay/handoff")]
+MARKERS = {"home": "Kortix", "chat": "Kortix", "workers": "Worker", "mc": "LIVE",
+           "relay": "릴레이", "handoff": "인수인계"}
 
 CHECKS = []
 
@@ -45,6 +47,36 @@ CHECKS = []
 def check(code, ok, points, detail):
     CHECKS.append({"code": code, "ok": bool(ok), "points": points, "detail": detail})
     return bool(ok)
+
+
+def summarize_checks(checks):
+    """Pure summary of check records: earned/possible points, score, failures.
+
+    Malformed records (non-dict entries, non-numeric or negative points) are
+    tolerated instead of crashing the report: they count as zero points.
+    """
+    earned = possible = 0.0
+    failed = total = 0
+    for entry in checks or []:
+        if not isinstance(entry, dict):
+            continue
+        total += 1
+        try:
+            points = float(entry.get("points", 0))
+        except (TypeError, ValueError):
+            points = 0.0
+        if not math.isfinite(points) or points < 0:
+            points = 0.0
+        possible += points
+        if entry.get("ok"):
+            earned += points
+        else:
+            failed += 1
+    score = round(100 * earned / possible) if possible else 0
+    earned = int(earned) if earned.is_integer() else earned
+    possible = int(possible) if possible.is_integer() else possible
+    return {"earned": earned, "possible": possible, "score": score,
+            "failed": failed, "total": total}
 
 
 def viewports():
@@ -77,6 +109,29 @@ def pages():
 
 def slug(text):
     return re.sub(r"[^a-zA-Z0-9]+", "_", text)[:50].strip("_") or "page"
+
+
+def touch_target_ok(width, height, min_px=44):
+    """True when a tap target meets the minimum size on both axes.
+
+    Pure helper for UI audits: numeric strings are accepted, while booleans,
+    None, non-numeric values, NaN, and infinities are rejected (False). An
+    invalid or non-positive ``min_px`` also yields False rather than
+    silently passing every target.
+    """
+    def _finite_number(value):
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number - number == 0 else None
+
+    w, h, minimum = _finite_number(width), _finite_number(height), _finite_number(min_px)
+    if w is None or h is None or minimum is None or minimum <= 0:
+        return False
+    return w >= minimum and h >= minimum
 
 
 def http(path, timeout=25):
@@ -214,6 +269,7 @@ def measure(browser, label, path, viewport, tag, mobile=False):
         resp = page.goto(url, wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(2200 if not mobile else 2500)
         info["status"] = resp.status if resp else 0
+        info["auth_required"] = label in ("chat", "home") and page.url.split("?")[0] == BASE + "/auth"
         info["load_ms"] = int((time.monotonic() - t0) * 1000)
         info["title"] = page.title()
         info["overflow"] = page.evaluate(OVERFLOW)
@@ -221,7 +277,7 @@ def measure(browser, label, path, viewport, tag, mobile=False):
         shot = SCREENS / f"{slug(label)}-{tag}.png"
         page.screenshot(path=str(shot))
         info["shot"] = shot.name
-        if label == "chat":
+        if label == "chat" and not info["auth_required"]:
             # open one real thread when the home screen lists them, so bubbles and the
             # composer are actually rendered while we measure
             try:
@@ -247,6 +303,7 @@ def measure(browser, label, path, viewport, tag, mobile=False):
 
 
 def main():
+    CHECKS.clear()
     t_start = time.monotonic()
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     results, issues = [], []
@@ -256,6 +313,8 @@ def main():
     for label, path in wanted:
         r = http(path)
         marker = MARKERS.get(label, "")
+        if label in ("home", "chat") and "DeerFlow" in r["body"] and marker not in r["body"]:
+            marker = "DeerFlow"
         ok = r["status"] == 200 and (not marker or marker in r["body"])
         results.append({"label": label, "path": path,
                         "http": {"status": r["status"], "ms": r["ms"], "marker": marker,
@@ -313,7 +372,9 @@ def main():
                             issues.append(f"{path} ({tag}): {len(small)} target(s) below 44px: {small[:5]}")
                         if overlaps:
                             issues.append(f"{path} ({tag}): {len(overlaps)} actionable overlap(s): {overlaps[:5]}")
-                        if label == "chat":
+                        if label == "chat" and info.get("auth_required"):
+                            issues.append(f"chat ({tag}): authentication required to verify the composer")
+                        elif label == "chat":
                             dock = info.get("dock") or {}
                             areas = [dock.get(k) or 0 for k in
                                      ("header", "steer", "form", "actions", "steerform")]
@@ -346,9 +407,8 @@ def main():
     shots = sorted(p.name for p in SCREENS.glob("*.png"))
     check("screenshots", len(shots) >= len(wanted) * len(views), 8, f"{len(shots)} screenshots")
 
-    earned = sum(c["points"] for c in CHECKS if c["ok"])
-    possible = sum(c["points"] for c in CHECKS)
-    score = round(100 * earned / possible) if possible else 0
+    summary = summarize_checks(CHECKS)
+    score = summary["score"]
     report = {
         "kind": "ui-audit",
         "base": BASE,
@@ -368,10 +428,10 @@ def main():
     }
     (OUT / "ui-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
 
-    lines = [f"### UI 자동 점검 ({'/'.join(v[0] for v in views)})"
-             f" — {score}/100 ({'통과' if report['passed'] else '개선 필요'})", "",
+    lines = [(f"### UI 자동 점검 ({'/'.join(v[0] for v in views)})"
+             f" — {score}/100 ({'통과' if report['passed'] else '개선 필요'})"), "",
              f"- 대상: {', '.join(p for _, p in wanted)}",
-             f"- 실패 항목: {sum(1 for c in CHECKS if not c['ok'])}/{len(CHECKS)}",
+             f"- 실패 항목: {summary['failed']}/{summary['total']}",
              f"- 스크린샷: {len(shots)}장 (artifact)",
              f"- 소요: {time.monotonic() - t_start:.0f}s"]
     if browser_error:
@@ -415,7 +475,7 @@ def rect_overlap_touch_verdict(a, b, min_touch=44):
             bottom = float(rect["bottom"]) if "bottom" in rect else y + float(rect["height"])
         except (TypeError, ValueError, KeyError):
             return None
-        if any(v != v or v in (float("inf"), float("-inf")) for v in (x, y, right, bottom)):
+        if not all(math.isfinite(v) for v in (x, y, right, bottom)):
             return None
         return x, y, right, bottom
 
@@ -423,7 +483,7 @@ def rect_overlap_touch_verdict(a, b, min_touch=44):
         need = float(min_touch)
     except (TypeError, ValueError):
         need = 44.0
-    if need != need or need in (float("inf"), float("-inf")) or need < 0:
+    if not math.isfinite(need) or need < 0:
         need = 44.0
     ra, rb = norm(a), norm(b)
     width = height = 0.0
@@ -439,3 +499,187 @@ def rect_overlap_touch_verdict(a, b, min_touch=44):
             "overlap_height": round(height, 2), "overlaps": area > 0,
             "a_touch_ok": a_ok, "b_touch_ok": b_ok, "min_touch": need,
             "ok": area == 0 and a_ok and b_ok}
+
+
+def heading_order_verdict(levels):
+    """Pure verdict for a page's heading levels in document order.
+
+    ``levels`` is an iterable of heading levels as ints (``1``..``6``) or
+    tag strings (``"h1"``..``"h6"``, case-insensitive). A valid outline
+    starts at ``h1``, contains exactly one ``h1``, and never jumps down
+    more than one level at a time (``h2`` -> ``h4`` skips ``h3``); jumping
+    back up any amount is fine. Invalid entries are counted and fail the
+    verdict. Returns ``{"levels", "count", "h1_count", "skips", "invalid",
+    "starts_with_h1", "ok"}`` where each skip is ``{"index", "from", "to"}``
+    using the position in the cleaned level list.
+    """
+    cleaned, invalid = [], 0
+    if levels is None or isinstance(levels, (str, bytes, dict)):
+        return {"levels": [], "count": 0, "h1_count": 0, "skips": [],
+                "invalid": 1, "starts_with_h1": False, "ok": False}
+    try:
+        items = list(levels)
+    except TypeError:
+        return {"levels": [], "count": 0, "h1_count": 0, "skips": [],
+                "invalid": 1, "starts_with_h1": False, "ok": False}
+    for item in items:
+        level = None
+        if isinstance(item, bool):
+            level = None
+        elif isinstance(item, int):
+            level = item
+        elif isinstance(item, float) and item.is_integer():
+            level = int(item)
+        elif isinstance(item, str):
+            text = item.strip().lower()
+            if len(text) == 2 and text[0] == "h" and text[1].isdigit():
+                level = int(text[1])
+            elif text.isdigit():
+                level = int(text)
+        if level is None or not 1 <= level <= 6:
+            invalid += 1
+        else:
+            cleaned.append(level)
+    skips = [{"index": i, "from": cleaned[i - 1], "to": cleaned[i]}
+             for i in range(1, len(cleaned)) if cleaned[i] > cleaned[i - 1] + 1]
+    h1_count = cleaned.count(1)
+    starts = bool(cleaned) and cleaned[0] == 1
+    return {"levels": cleaned, "count": len(cleaned), "h1_count": h1_count,
+            "skips": skips, "invalid": invalid, "starts_with_h1": starts,
+            "ok": bool(cleaned) and starts and h1_count == 1
+            and not skips and invalid == 0}
+
+
+def contrast_ratio_verdict(foreground, background, large_text=False):
+    """Pure WCAG contrast verdict for a foreground/background colour pair.
+
+    Colours may be ``#rgb``/``#rrggbb`` hex strings (``#`` optional) or
+    3-tuples/lists of 0-255 channel values. Relative luminance follows
+    WCAG 2.x (sRGB linearisation, 0.2126/0.7152/0.0722 weights) and the
+    ratio is ``(lighter + 0.05) / (darker + 0.05)``. AA needs 4.5:1 for
+    normal text and 3:1 for large text; AAA needs 7:1 / 4.5:1. An
+    unparseable colour never passes. Returns ``{"ratio",
+    "foreground_luminance", "background_luminance", "aa_threshold",
+    "aaa_threshold", "aa", "aaa", "ok"}`` where ``ok`` means AA passes
+    and the numeric fields are ``None`` for invalid input.
+    """
+    def parse(colour):
+        if isinstance(colour, str):
+            text = colour.strip().lstrip("#")
+            if len(text) == 3:
+                text = "".join(ch * 2 for ch in text)
+            if len(text) != 6:
+                return None
+            try:
+                return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
+            except ValueError:
+                return None
+        if isinstance(colour, (tuple, list)) and len(colour) == 3:
+            channels = []
+            for value in colour:
+                if isinstance(value, bool):
+                    return None
+                try:
+                    number = float(value)
+                except (TypeError, ValueError):
+                    return None
+                if not math.isfinite(number) or not 0 <= number <= 255:
+                    return None
+                channels.append(number)
+            return tuple(channels)
+        return None
+
+    def luminance(rgb):
+        total = 0.0
+        for channel, weight in zip(rgb, (0.2126, 0.7152, 0.0722)):
+            scaled = channel / 255.0
+            linear = (scaled / 12.92 if scaled <= 0.03928
+                      else ((scaled + 0.055) / 1.055) ** 2.4)
+            total += weight * linear
+        return total
+
+    aa_need = 3.0 if large_text else 4.5
+    aaa_need = 4.5 if large_text else 7.0
+    fg, bg = parse(foreground), parse(background)
+    if fg is None or bg is None:
+        return {"ratio": None, "foreground_luminance": None,
+                "background_luminance": None, "aa_threshold": aa_need,
+                "aaa_threshold": aaa_need, "aa": False, "aaa": False,
+                "ok": False}
+    fg_lum, bg_lum = luminance(fg), luminance(bg)
+    lighter, darker = max(fg_lum, bg_lum), min(fg_lum, bg_lum)
+    ratio = (lighter + 0.05) / (darker + 0.05)
+    return {"ratio": round(ratio, 2),
+            "foreground_luminance": round(fg_lum, 4),
+            "background_luminance": round(bg_lum, 4),
+            "aa_threshold": aa_need, "aaa_threshold": aaa_need,
+            "aa": ratio >= aa_need, "aaa": ratio >= aaa_need,
+            "ok": ratio >= aa_need}
+
+
+def accessible_name_coverage_verdict(elements):
+    """Pure verdict for accessible names of interactive UI elements.
+
+    ``elements`` is an iterable of mappings (or plain name strings). For a
+    mapping the accessible name is the first non-blank value among
+    ``aria-label``/``aria_label``, ``aria-labelledby``/
+    ``aria_labelledby``, ``text``/``text_content``/``inner_text``,
+    ``alt``, ``title`` and ``value``; ``placeholder`` alone deliberately
+    does not count, since it disappears once the field has input and is
+    not a reliable accessible name. Whitespace is collapsed. Returns
+    ``{"count", "named", "missing", "missing_count", "coverage",
+    "duplicate_names", "invalid", "ok"}`` where ``missing`` holds the
+    indices without a name, ``coverage`` is ``named / count`` (``0.0``
+    when empty), ``duplicate_names`` lists case-insensitively repeated
+    names, and ``ok`` means at least one element and none missing.
+
+    Example:
+        >>> accessible_name_coverage_verdict(
+        ...     [{"aria-label": "Send"}, {"text": "  Cancel "}])["ok"]
+        True
+        >>> accessible_name_coverage_verdict(
+        ...     [{"placeholder": "Search"}, {"alt": ""}])["missing"]
+        [0, 1]
+    """
+    keys = ("aria-label", "aria_label", "aria-labelledby",
+            "aria_labelledby", "text", "text_content", "inner_text",
+            "alt", "title", "value")
+    if elements is None or isinstance(elements, (str, bytes, dict)):
+        return {"count": 0, "named": 0, "missing": [], "missing_count": 0,
+                "coverage": 0.0, "duplicate_names": [], "invalid": 1,
+                "ok": False}
+    try:
+        items = list(elements)
+    except TypeError:
+        return {"count": 0, "named": 0, "missing": [], "missing_count": 0,
+                "coverage": 0.0, "duplicate_names": [], "invalid": 1,
+                "ok": False}
+    names, missing, invalid = [], [], 0
+    for index, item in enumerate(items):
+        name = ""
+        if isinstance(item, str):
+            name = " ".join(item.split())
+        elif isinstance(item, dict):
+            for key in keys:
+                value = item.get(key)
+                if isinstance(value, str) and value.split():
+                    name = " ".join(value.split())
+                    break
+        else:
+            invalid += 1
+        if name:
+            names.append(name)
+        else:
+            missing.append(index)
+    seen, duplicates = {}, []
+    for name in names:
+        folded = name.casefold()
+        if folded in seen and seen[folded] not in duplicates:
+            duplicates.append(seen[folded])
+        seen.setdefault(folded, name)
+    count = len(items)
+    return {"count": count, "named": len(names), "missing": missing,
+            "missing_count": len(missing),
+            "coverage": round(len(names) / count, 4) if count else 0.0,
+            "duplicate_names": duplicates, "invalid": invalid,
+            "ok": bool(count) and not missing and invalid == 0}
