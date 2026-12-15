@@ -51,3 +51,17 @@ def shot_filename(base, name, viewport=None):
     if viewport is not None:
         suffix = f"_{int(viewport['width'])}x{int(viewport['height'])}"
     return f"{base}_{label}{suffix}.png"
+
+
+def viewport_orientation(viewport):
+    """뷰포트 방향을 ``landscape``/``portrait``/``square`` 로 분류한다.
+
+    width·height만 읽는 순수 함수로, 스크린샷 메타데이터 표시에 쓴다.
+    """
+    width = int(viewport["width"])
+    height = int(viewport["height"])
+    if width > height:
+        return "landscape"
+    if height > width:
+        return "portrait"
+    return "square"

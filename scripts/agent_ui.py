@@ -476,3 +476,52 @@ def rect_overlap_touch_verdict(a, b, min_touch=44):
             "overlap_height": round(height, 2), "overlaps": area > 0,
             "a_touch_ok": a_ok, "b_touch_ok": b_ok, "min_touch": need,
             "ok": area == 0 and a_ok and b_ok}
+
+
+def heading_order_verdict(levels):
+    """Pure verdict for a page's heading levels in document order.
+
+    ``levels`` is an iterable of heading levels as ints (``1``..``6``) or
+    tag strings (``"h1"``..``"h6"``, case-insensitive). A valid outline
+    starts at ``h1``, contains exactly one ``h1``, and never jumps down
+    more than one level at a time (``h2`` -> ``h4`` skips ``h3``); jumping
+    back up any amount is fine. Invalid entries are counted and fail the
+    verdict. Returns ``{"levels", "count", "h1_count", "skips", "invalid",
+    "starts_with_h1", "ok"}`` where each skip is ``{"index", "from", "to"}``
+    using the position in the cleaned level list.
+    """
+    cleaned, invalid = [], 0
+    if levels is None or isinstance(levels, (str, bytes, dict)):
+        return {"levels": [], "count": 0, "h1_count": 0, "skips": [],
+                "invalid": 1, "starts_with_h1": False, "ok": False}
+    try:
+        items = list(levels)
+    except TypeError:
+        return {"levels": [], "count": 0, "h1_count": 0, "skips": [],
+                "invalid": 1, "starts_with_h1": False, "ok": False}
+    for item in items:
+        level = None
+        if isinstance(item, bool):
+            level = None
+        elif isinstance(item, int):
+            level = item
+        elif isinstance(item, float) and item.is_integer():
+            level = int(item)
+        elif isinstance(item, str):
+            text = item.strip().lower()
+            if len(text) == 2 and text[0] == "h" and text[1].isdigit():
+                level = int(text[1])
+            elif text.isdigit():
+                level = int(text)
+        if level is None or not 1 <= level <= 6:
+            invalid += 1
+        else:
+            cleaned.append(level)
+    skips = [{"index": i, "from": cleaned[i - 1], "to": cleaned[i]}
+             for i in range(1, len(cleaned)) if cleaned[i] > cleaned[i - 1] + 1]
+    h1_count = cleaned.count(1)
+    starts = bool(cleaned) and cleaned[0] == 1
+    return {"levels": cleaned, "count": len(cleaned), "h1_count": h1_count,
+            "skips": skips, "invalid": invalid, "starts_with_h1": starts,
+            "ok": bool(cleaned) and starts and h1_count == 1
+            and not skips and invalid == 0}
