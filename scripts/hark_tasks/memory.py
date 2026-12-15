@@ -33,3 +33,31 @@ def append_memory(event: str) -> None:
             if stream.read(1) != b"\n":
                 entry = "\n" + entry
         stream.write(entry.encode("utf-8"))
+
+
+def parse_memory_entry(line: str) -> tuple[datetime, str]:
+    """Parse one ``append_memory`` line back into ``(timestamp, summary)``.
+
+    Pure inverse of the line format ``- <ISO-8601 timestamp> <summary>``:
+    no file or clock access, so callers can scan a memory log they have
+    already read. A trailing newline is ignored and a ``Z`` suffix is
+    accepted as UTC. The summary may be empty (``append_memory("")``)
+    and may itself contain spaces. Raises TypeError for non-strings
+    and ValueError for lines that are not in the entry format or whose
+    timestamp is naive (entries are always written timezone-aware).
+    """
+    if not isinstance(line, str):
+        raise TypeError("memory entry must be a string")
+    text = line.rstrip("\r\n")
+    if not text.startswith("- "):
+        raise ValueError("memory entry must start with '- '")
+    stamp, separator, summary = text[2:].partition(" ")
+    if not separator and not stamp:
+        raise ValueError("memory entry is missing its timestamp")
+    try:
+        timestamp = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"invalid memory entry timestamp: {stamp!r}") from None
+    if timestamp.tzinfo is None:
+        raise ValueError("memory entry timestamp must be timezone-aware")
+    return timestamp, summary
