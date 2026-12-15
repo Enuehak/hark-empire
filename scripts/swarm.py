@@ -101,6 +101,21 @@ def severity_of(finding, default: str = "warn") -> str:
     return severity if isinstance(severity, str) and severity else default
 
 
+def _console(text: str) -> None:
+    """콘솔 출력 한 줄. 인코딩이 안 맞거나 파이프가 끊겨도 샤드 결론을 버리지 않는다.
+    (ASCII 로케일에서 이모지·한글 print 가 UnicodeEncodeError 로 죽던 경로)"""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "ascii"
+        try:
+            print(text.encode(enc, "replace").decode(enc, "replace"))
+        except (OSError, ValueError):
+            pass
+    except (OSError, ValueError):
+        pass
+
+
 def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None = None,
          note: str = "") -> dict:
     """샤드 결론 한 장. ok=False 는 '측정 자체를 못 했다'는 뜻이고,
@@ -109,8 +124,14 @@ def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None =
     metrics = metrics if isinstance(metrics, dict) else {}
     rec = {"shard": shard, "kind": kind, "base": BASE, "ok": bool(ok),
            "metrics": metrics, "findings": findings, "note": note, "finished": now()}
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / f"shard-{shard}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1, default=str))
+    # 결론 JSON 은 샤드의 본 산출물이다. 디스크·경로·직렬화 문제로 못 써도 emit 이 예외로
+    # 끝나면 이미 잰 측정값과 아래 요약까지 함께 잃는다 — 경고를 남기고 rec 는 돌려준다.
+    try:
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / f"shard-{shard}.json").write_text(
+            json.dumps(rec, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    except (OSError, TypeError, ValueError) as exc:
+        _console(f"[warn] shard json not written: {type(exc).__name__}: {exc}")
 
     errors = [f for f in findings if severity_of(f) == "error"]
     warns = [f for f in findings if severity_of(f) == "warn"]
@@ -128,14 +149,14 @@ def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None =
     md = "\n".join(lines) + "\n"
     # 결론 JSON 은 이미 남았다. 사람이 읽는 사본을 못 써도 샤드 결과를 버리지 않는다.
     try:
-        (OUT / f"shard-{shard}.md").write_text(md)
+        (OUT / f"shard-{shard}.md").write_text(md, encoding="utf-8")
         step = os.environ.get("GITHUB_STEP_SUMMARY")
         if step:
-            with open(step, "a") as fh:
+            with open(step, "a", encoding="utf-8") as fh:
                 fh.write(md + "\n")
-    except OSError as exc:
-        print(f"[warn] shard summary not written: {type(exc).__name__}: {exc}")
-    print(md)
+    except (OSError, ValueError) as exc:
+        _console(f"[warn] shard summary not written: {type(exc).__name__}: {exc}")
+    _console(md)
     return rec
 
 
