@@ -834,6 +834,19 @@ def error_names(records):
     return names
 
 
+def shard_success_rate(records):
+    """Fraction of shard records marked ok, as a float in [0.0, 1.0].
+
+    Pure and total: empty/None input or records without any dict entries
+    yield 0.0, and non-dict entries are ignored rather than raising, so a
+    malformed shard list cannot kill the aggregate report.
+    """
+    dicts = [r for r in (records or []) if isinstance(r, dict)]
+    if not dicts:
+        return 0.0
+    return sum(1 for r in dicts if r.get("ok")) / len(dicts)
+
+
 if __name__ == "__main__":
     main()
 
