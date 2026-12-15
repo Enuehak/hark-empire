@@ -88,3 +88,12 @@ PUBLISH=false python scripts/agent_aggregate.py     # 보고서만 (PR·큐 없�
 | 결과가 비어 있음 | 아티팩트 보관 기간(7일)이 지났거나 실행이 중간에 취소됐는지 확인 |
 
 비밀값이 필요한 단계는 시크릿 이름만 문서에 적고, 값은 어디에도 적지 않는다.
+
+## 제출 전 체크리스트
+
+- [ ] `PYTHONPATH=scripts python -m pytest tests -q --ignore=tests/test_e2e.py` 전건 통과
+- [ ] `ruff check --isolated --select E9,F63,F7,F82 scripts tests` 0건
+- [ ] 변경 파일이 허용 경로(`scripts/`·`tests/`·`.github/ci/`·`docs/`·`README.md`) 안
+- [ ] 비밀값·토큰·비밀번호가 패치에 없음 (이름만 언급)
+- [ ] 새 경계 동작에는 테스트가 같이 있음
+- [ ] `pending` 업로드를 완료라고 말하지 않음 — 검증·PR 확인 후에만 완료
