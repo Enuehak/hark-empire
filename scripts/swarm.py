@@ -1224,6 +1224,23 @@ def error_area_counts(shards: list) -> dict:
     return {key: counts[key] for key in sorted(counts)}
 
 
+def ok_shard_names(shards: list) -> list:
+    """Sorted unique names of shards that measured successfully.
+
+    Pure helper: malformed records (non-dict, missing/blank/non-str
+    ``shard``, falsy ``ok``) are skipped instead of raising.
+    """
+    names = {
+        rec["shard"].strip()
+        for rec in (shards or [])
+        if isinstance(rec, dict)
+        and rec.get("ok")
+        and isinstance(rec.get("shard"), str)
+        and rec["shard"].strip()
+    }
+    return sorted(names)
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:

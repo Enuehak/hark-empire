@@ -1200,6 +1200,30 @@ def duplicate_shard_names(shards: list) -> list:
     return sorted(dup)
 
 
+def error_area_counts(shards: list) -> dict:
+    """Count error-severity findings by area; safe on malformed records.
+
+    Pure helper: no I/O, input is not mutated. Non-dict shards/findings and
+    non-list ``findings`` are skipped; a missing/blank/non-str area is
+    bucketed as ``"unknown"``. Keys are returned in sorted order so callers
+    get deterministic output regardless of shard order.
+    """
+    counts: dict[str, int] = {}
+    for rec in shards or []:
+        if not isinstance(rec, dict):
+            continue
+        findings = rec.get("findings")
+        if not isinstance(findings, list):
+            continue
+        for item in findings:
+            if not isinstance(item, dict) or item.get("severity") != "error":
+                continue
+            area = item.get("area")
+            key = area.strip() if isinstance(area, str) and area.strip() else "unknown"
+            counts[key] = counts.get(key, 0) + 1
+    return {key: counts[key] for key in sorted(counts)}
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
