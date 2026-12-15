@@ -738,3 +738,28 @@ def failure_cause_summary(records):
         return []
     ranked = sorted(counts.items(), key=lambda item: -item[1])
     return [(cause, count, count / total) for cause, count in ranked if count]
+
+
+def shard_outcome_headline(records):
+    """One-line aggregate headline data for shard records.
+
+    Pure and total: only a list/tuple of records is read (anything else,
+    including ``None``, a dict, a string or a number, yields the empty
+    headline); non-dict rows and rows whose ``ok`` is not a bool count
+    as ``unknown`` so malformed shards stay visible. ``pass_rate`` is
+    ok/total, or 0.0 when there are no records. Never raises.
+    """
+    headline = {"total": 0, "ok": 0, "failed": 0, "unknown": 0, "pass_rate": 0.0}
+    if not isinstance(records, (list, tuple)):
+        return headline
+    for rec in records:
+        headline["total"] += 1
+        if isinstance(rec, dict) and rec.get("ok") is True:
+            headline["ok"] += 1
+        elif isinstance(rec, dict) and rec.get("ok") is False:
+            headline["failed"] += 1
+        else:
+            headline["unknown"] += 1
+    if headline["total"]:
+        headline["pass_rate"] = headline["ok"] / headline["total"]
+    return headline
