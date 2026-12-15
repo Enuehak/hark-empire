@@ -1027,6 +1027,15 @@ def load_shards(artifacts: Path, skipped: list | None = None) -> list:
     return out
 
 
+def shard_summary_line(shards: list) -> str:
+    """One-line aggregate summary; safe on empty/malformed records."""
+    records = [r for r in (shards or []) if isinstance(r, dict)]
+    ok = sum(1 for r in records if r.get("ok"))
+    causes = failure_cause_counts(records)
+    failed = sum(causes.values())
+    return f"샤드 {ok}/{len(records)} 측정 완료 · 실패 {failed}건 {causes}"
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
