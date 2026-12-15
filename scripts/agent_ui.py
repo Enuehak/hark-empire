@@ -525,3 +525,70 @@ def heading_order_verdict(levels):
             "skips": skips, "invalid": invalid, "starts_with_h1": starts,
             "ok": bool(cleaned) and starts and h1_count == 1
             and not skips and invalid == 0}
+
+
+def contrast_ratio_verdict(foreground, background, large_text=False):
+    """Pure WCAG contrast verdict for a foreground/background colour pair.
+
+    Colours may be ``#rgb``/``#rrggbb`` hex strings (``#`` optional) or
+    3-tuples/lists of 0-255 channel values. Relative luminance follows
+    WCAG 2.x (sRGB linearisation, 0.2126/0.7152/0.0722 weights) and the
+    ratio is ``(lighter + 0.05) / (darker + 0.05)``. AA needs 4.5:1 for
+    normal text and 3:1 for large text; AAA needs 7:1 / 4.5:1. An
+    unparseable colour never passes. Returns ``{"ratio",
+    "foreground_luminance", "background_luminance", "aa_threshold",
+    "aaa_threshold", "aa", "aaa", "ok"}`` where ``ok`` means AA passes
+    and the numeric fields are ``None`` for invalid input.
+    """
+    def parse(colour):
+        if isinstance(colour, str):
+            text = colour.strip().lstrip("#")
+            if len(text) == 3:
+                text = "".join(ch * 2 for ch in text)
+            if len(text) != 6:
+                return None
+            try:
+                return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
+            except ValueError:
+                return None
+        if isinstance(colour, (tuple, list)) and len(colour) == 3:
+            channels = []
+            for value in colour:
+                if isinstance(value, bool):
+                    return None
+                try:
+                    number = float(value)
+                except (TypeError, ValueError):
+                    return None
+                if not math.isfinite(number) or not 0 <= number <= 255:
+                    return None
+                channels.append(number)
+            return tuple(channels)
+        return None
+
+    def luminance(rgb):
+        total = 0.0
+        for channel, weight in zip(rgb, (0.2126, 0.7152, 0.0722)):
+            scaled = channel / 255.0
+            linear = (scaled / 12.92 if scaled <= 0.03928
+                      else ((scaled + 0.055) / 1.055) ** 2.4)
+            total += weight * linear
+        return total
+
+    aa_need = 3.0 if large_text else 4.5
+    aaa_need = 4.5 if large_text else 7.0
+    fg, bg = parse(foreground), parse(background)
+    if fg is None or bg is None:
+        return {"ratio": None, "foreground_luminance": None,
+                "background_luminance": None, "aa_threshold": aa_need,
+                "aaa_threshold": aaa_need, "aa": False, "aaa": False,
+                "ok": False}
+    fg_lum, bg_lum = luminance(fg), luminance(bg)
+    lighter, darker = max(fg_lum, bg_lum), min(fg_lum, bg_lum)
+    ratio = (lighter + 0.05) / (darker + 0.05)
+    return {"ratio": round(ratio, 2),
+            "foreground_luminance": round(fg_lum, 4),
+            "background_luminance": round(bg_lum, 4),
+            "aa_threshold": aa_need, "aaa_threshold": aaa_need,
+            "aa": ratio >= aa_need, "aaa": ratio >= aaa_need,
+            "ok": ratio >= aa_need}

@@ -65,3 +65,12 @@ def viewport_orientation(viewport):
     if height > width:
         return "portrait"
     return "square"
+
+
+def viewport_aspect_ratio(viewport):
+    """뷰포트의 가로/세로 비율을 소수점 4자리로 반올림해 반환한다.
+
+    width·height만 읽는 순수 함수로, 스크린샷 비율 비교에 쓴다.
+    height가 0이면 ZeroDivisionError가 난다.
+    """
+    return round(int(viewport["width"]) / int(viewport["height"]), 4)
