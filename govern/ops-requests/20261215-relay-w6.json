@@ -1,0 +1,33 @@
+{
+ "actions": [
+  {
+   "items": [
+    {
+     "detail": "2026-12-15 릴레이 사이클 검증은 test_e2e.py를 제외하고 수행됨. 제외 사유와 대체 스모크 주기는 이 파일 등록 시점에 미확인",
+     "item": "test_e2e 정기 실행 여부 미확인"
+    }
+   ],
+   "kind": "stability_perf_audit",
+   "prompt": "릴레이 검증 명령은 tests/test_e2e.py를 --ignore로 제외한다. 제외 사유(외부 의존·소요 시간·환경 전제)를 실측해 기록하고, 격리 환경에서 주기적으로 실행할 스모크 절차와 실패 시 보고 형식을 정하세요. 실행하지 않은 e2e를 통과로 표시하지 마세요. 비밀값 금지, allowed_paths 준수.",
+   "severity": "warn",
+   "source": "relay-audit-followup-w6",
+   "title": "[감사] test_e2e 제외 실행의 격리 스모크 주기 확정"
+  },
+  {
+   "items": [
+    {
+     "detail": "2026-12-15 기준 relay·relay2 파일은 수동 확인만 했고, 스키마·중복 자동 검사 존재 여부는 미확인",
+     "item": "ops-requests 파일 무결성 자동 검사 미확인"
+    }
+   ],
+   "kind": "gate_report",
+   "prompt": "govern/ops-requests/*.json 전체를 대상으로 JSON 유효성, kind가 ui_polish/fleet_deep_check/stability_perf_audit/gate_report 4종인지, actions[].title 중복이 없는지 검사하는 절차를 마련하고 현재 파일들의 검사 결과를 수치로 남기세요. 깨진 파일이 조용히 건너뛰어지면 안 됩니다.",
+   "severity": "warn",
+   "source": "relay-audit-followup-w6",
+   "title": "[감사] ops-requests 스키마·중복 title 자동 검사"
+  }
+ ],
+ "generated": "2026-12-15",
+ "source": "relay-audit-followup-w6",
+ "version": 1
+}
