@@ -1,0 +1,33 @@
+{
+ "actions": [
+  {
+   "items": [
+    {
+     "detail": "2026-12-15 릴레이 사이클 기준 위 항목들은 업로드 pending 상태로 기록됐고, PR 병합 여부는 이 메모 작성 시점에 확인하지 않음",
+     "item": "pending 패치 착지 미확인"
+    }
+   ],
+   "kind": "gate_report",
+   "prompt": "docs/audit/20261215-relay-followup.md에 '수정 제출 (pending)'으로 남은 항목(repo_scan 클론 실패 종료코드, pip-audit unparsed 분리, request_cost content=None 예외)이 실제로 PR 병합됐는지 확인하세요. 병합이 확인된 항목만 상태와 근거(PR 번호 또는 커밋 해시)를 갱신하고, 확인 못 한 항목은 pending으로 그대로 두세요. 업로드 접수만으로 해결로 표시하지 마세요. 비밀값 금지, allowed_paths 준수.",
+   "severity": "warn",
+   "source": "relay-audit-followup",
+   "title": "[감사] pending 패치 착지 여부 확인"
+  },
+  {
+   "items": [
+    {
+     "detail": "20261215-relay.json과 20261215-relay2.json에 같은 날짜의 요청이 나뉘어 등록돼 있어, 추가 등록 시 중복 확인 기준이 필요함",
+     "item": "ops-request 중복 대조 절차 미정리"
+    }
+   ],
+   "kind": "gate_report",
+   "prompt": "govern/ops-requests/ 아래 기존 JSON 파일들의 actions 제목(kind+title)을 모아, 새 운영 요청을 추가하기 전에 같은 주제가 이미 등록됐는지 대조하는 절차를 점검하세요. 중복이 발견되면 새 파일을 만들지 말고 기존 항목을 가리키는 메모만 남기세요. 기존 파일은 수정하지 마세요.",
+   "severity": "info",
+   "source": "relay-audit-followup",
+   "title": "[운영] ops-request 중복 등록 방지 점검"
+  }
+ ],
+ "generated": "2026-12-15",
+ "source": "relay-audit-followup",
+ "version": 1
+}
