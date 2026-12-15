@@ -6,27 +6,38 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 
-from common import OUT, TARGETS, TASK, finish, run_command, stop_group
+from common import (
+    OUT,
+    TARGETS,
+    TASK,
+    finish,
+    forget_clone_token,
+    run_command,
+    stop_group,
+    untrusted_env,
+)
 from playwright.sync_api import sync_playwright
 
 PATHS = [l.strip() for l in TASK.splitlines() if l.strip().startswith("/")] or ["/"]
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True); SHOTS = OUT / "shots"; SHOTS.mkdir(exist_ok=True); LH = OUT / "lighthouse"; LH.mkdir(exist_ok=True)
 LIGHTHOUSE = pathlib.Path(__file__).resolve().parents[1] / ".github/ci/ui/node_modules/.bin/lighthouse"
 
-def sh(cmd, cwd=None, log=None, timeout=900, env=None):
+def sh(cmd, cwd=None, log=None, timeout=900, env=None, untrusted=False):
     t0 = time.monotonic()
-    rc, out = run_command(cmd, cwd=cwd, timeout=timeout, env=env)
+    rc, out = run_command(cmd, cwd=cwd, timeout=timeout, env=env, untrusted=untrusted)
     if log: (LOGS / log).write_text(out[-200000:])
     return rc, round(time.monotonic() - t0, 2), out
 def serve(cmd, cwd=None):
-    """Start a preview server in its own process group so stop_group() also ends the real server, not just the shell."""
-    return subprocess.Popen(cmd, shell=True, cwd=cwd, start_new_session=True)
+    """Start a preview server in its own process group so stop_group() also ends the real server, not just the shell.
+    It runs the target repository's code, so it gets no credentials."""
+    return subprocess.Popen(cmd, shell=True, cwd=cwd, start_new_session=True, env=untrusted_env())
 def package_scripts(pkg):
     """package.json scripts as a dict; a broken or oddly shaped file means "no scripts", not a crashed run."""
     try: scripts = json.loads(pathlib.Path(pkg).read_text()).get("scripts")
@@ -83,23 +94,26 @@ for t in TARGETS:
     tok = os.environ.get("EMPIRE_PAT", "")
     url = repo.replace("https://", f"https://x-access-token:{tok}@") if tok and "github.com" in repo else repo
     rc, s, _ = sh(f"git clone --depth 1 {'-b ' + shlex.quote(branch) if branch else ''} {shlex.quote(url)} {d}", log=f"{name}_clone.log", timeout=300); steps["clone"] = (rc, s)
+    if rc == 0 and url != repo and not forget_clone_token(sh, d, repo, log=f"{name}_remote.log"):
+        rc, err = 1, "could not remove the token from the clone's remote URL"; steps["remote"] = (1, 0)
+        shutil.rmtree(d, ignore_errors=True)
     if rc == 0:
         pkg = pathlib.Path(d, "package.json")
         if pkg.exists():
             scripts = package_scripts(pkg)
             pm = "pnpm" if pathlib.Path(d, "pnpm-lock.yaml").exists() else "yarn" if pathlib.Path(d, "yarn.lock").exists() else "npm"
             inst = {"pnpm": "corepack enable && pnpm install --frozen-lockfile || pnpm install", "yarn": "corepack enable && yarn install", "npm": "npm ci || npm install"}[pm]
-            steps["install"] = sh(inst, d, f"{name}_install.log")[:2]
-            if "lint" in scripts: steps["lint"] = sh(f"{pm} run lint", d, f"{name}_lint.log")[:2]
-            if "build" in scripts: steps["build"] = sh(f"{pm} run build", d, f"{name}_build.log")[:2]
+            steps["install"] = sh(inst, d, f"{name}_install.log", untrusted=True)[:2]
+            if "lint" in scripts: steps["lint"] = sh(f"{pm} run lint", d, f"{name}_lint.log", untrusted=True)[:2]
+            if "build" in scripts: steps["build"] = sh(f"{pm} run build", d, f"{name}_build.log", untrusted=True)[:2]
             static = next((x for x in ["dist", "build", "out", "public"] if pathlib.Path(d, x, "index.html").exists()), None)
             if static: srv = serve(f"{shlex.quote(sys.executable)} -m http.server 4173 -d {d}/{static}"); base = "http://127.0.0.1:4173"
             elif "start" in scripts or "preview" in scripts:
                 srv = serve(f"PORT=4173 {pm} run {'preview' if 'preview' in scripts else 'start'} -- --port 4173", d); base = "http://127.0.0.1:4173"
             else: srv, base = None, None
         else:
-            if pathlib.Path(d, "requirements.txt").exists(): steps["install"] = sh("pip install -r requirements.txt", d, f"{name}_install.log")[:2]
-            steps["lint"] = sh("ruff check .", d, f"{name}_lint.log")[:2]
+            if pathlib.Path(d, "requirements.txt").exists(): steps["install"] = sh("pip install -r requirements.txt", d, f"{name}_install.log", untrusted=True)[:2]
+            steps["lint"] = sh("ruff check .", d, f"{name}_lint.log", untrusted=True)[:2]
             srv = serve(f"{shlex.quote(sys.executable)} -m http.server 4173 -d {d}") if pathlib.Path(d, "index.html").exists() else None
             base = "http://127.0.0.1:4173" if srv else None
         try: pages, err = safe_shoot(base, name) if base and wait_up(base) else ([], "")

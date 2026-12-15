@@ -67,6 +67,7 @@ def test_truncated_drafts_never_count_even_when_the_json_parses(reason):
 def test_order_only_difference_saves_judge_call(monkeypatch, tmp_path):
     first = [{"path": "docs/a", "content": "a"}, {"path": "docs/b", "content": "b"}]
     replies = iter([first, first[::-1]])
+    monkeypatch.setattr(code, "DRAFT_WORKERS", 1)  # replies are handed out in call order
     monkeypatch.setattr(code, "ROOT", tmp_path)
     monkeypatch.setattr(code, "panel_call", lambda *a: {"summary": "docs", "files": next(replies)})
     authors = [("test", "a", "a"), ("test", "b", "b")]

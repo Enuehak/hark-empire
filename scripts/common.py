@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import signal
 import subprocess
 from urllib.parse import urlsplit
@@ -23,12 +24,43 @@ def load_for_capture(page, url):
     return page.goto(url, wait_until="networkidle", timeout=45000)
 
 
+# Environment variables a third-party build must never see: its install/postinstall,
+# lint, build and start scripts run arbitrary code, and a dependency's install hook
+# is enough to read and exfiltrate them.
+_SECRET_ENV = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH(?!OR)|(^|_)PAT$|COOKIE|SESSION",
+                         re.IGNORECASE)
+
+
+def untrusted_env(extra=None, allow=None):
+    """os.environ without credentials, for commands that run a target repository's code.
+
+    ``allow`` (or UNTRUSTED_ENV_ALLOW, comma separated) passes named variables through
+    on purpose, e.g. a read-only registry token a private build genuinely needs.
+    """
+    keep = set(allow or ()) | {n.strip() for n in os.environ.get("UNTRUSTED_ENV_ALLOW", "").split(",") if n.strip()}
+    env = {k: v for k, v in os.environ.items() if k in keep or not _SECRET_ENV.search(k)}
+    env.update(extra or {})
+    return env
+
+
 def redact(text, secrets=None):
     """Blank credential values (EMPIRE_PAT unless given) before text reaches a log or report."""
     for value in (os.environ.get("EMPIRE_PAT", ""),) if secrets is None else secrets:
         if value:
             text = text.replace(value, "***")
     return text
+
+
+def forget_clone_token(sh, clone_dir, plain_url, log):
+    """Point a clone made with a token URL back at the token-free URL.
+
+    git writes the clone URL, token included, into .git/config, where every script the
+    target repository runs (and anything that copies the tree, like a docker build
+    context) can read it. Returns True when the token is gone.
+    """
+    rc = sh(f"git -C {shlex.quote(str(clone_dir))} remote set-url origin {shlex.quote(plain_url)}",
+            log=log, timeout=60)[0]
+    return rc == 0
 
 
 def stop_group(proc, wait=10):
@@ -45,16 +77,18 @@ def stop_group(proc, wait=10):
         pass
 
 
-def run_command(cmd, cwd=None, timeout=900, env=None):
+def run_command(cmd, cwd=None, timeout=900, env=None, untrusted=False):
     """Run cmd and return (rc, stdout + stderr) with credentials redacted.
 
     rc 124 = timed out, 127 = could not start. A timeout kills the whole process group:
     killing only the shell leaves its children holding the pipes, and the caller hangs.
+    ``untrusted=True`` runs it without credentials in its environment (see untrusted_env).
     """
+    base = untrusted_env() if untrusted else os.environ
     try:
         proc = subprocess.Popen(cmd, shell=isinstance(cmd, str), cwd=cwd, text=True, errors="replace",
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={**os.environ, **(env or {})}, start_new_session=True)
+                                env={**base, **(env or {})}, start_new_session=True)
     except OSError as exc:
         return 127, redact(str(exc))
     try:

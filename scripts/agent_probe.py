@@ -307,12 +307,35 @@ def measure(entry, probe):
                 "status": 0, "ms": 0, "ok": False, "error": type(exc).__name__}
 
 
+def _vendor_lane(entry):
+    vendor = entry.get("vendor") if isinstance(entry, dict) else None
+    return vendor if isinstance(vendor, str) else ""
+
+
 def run_probes(http_entries, model_entries):
-    # Keep manifest order for consumers. Model calls remain sequential for provider quotas.
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    """Probe everything and return rows in manifest order (http rows first).
+
+    Model calls stay sequential *within* a provider so its free-tier quota is not burst,
+    but different providers no longer wait for each other: a slow cold start on one
+    vendor used to add its full timeout to every probe queued behind it.
+    """
+    http_entries, model_entries = list(http_entries), list(model_entries)
+    lanes = {}
+    for index, entry in enumerate(model_entries):
+        lanes.setdefault(_vendor_lane(entry), []).append(index)
+    models = [None] * len(model_entries)
+
+    def run_lane(indexes):
+        for index in indexes:
+            models[index] = measure(model_entries[index], probe_model)
+
+    with ThreadPoolExecutor(max_workers=4) as pool, \
+            ThreadPoolExecutor(max_workers=max(1, len(lanes))) as lane_pool:
+        lane_jobs = [lane_pool.submit(run_lane, indexes) for indexes in lanes.values()]
         results = list(pool.map(lambda entry: measure(entry, probe_http), http_entries))
-    results.extend(measure(entry, probe_model) for entry in model_entries)
-    return results
+        for job in lane_jobs:
+            job.result()
+    return results + models
 
 
 def handoff_snapshot(results):

@@ -648,6 +648,26 @@ def shard_ruff(shard: str) -> dict:
     return emit(shard, "ruff", rc_measured, metrics, findings)
 
 
+_PYTEST_COUNT = re.compile(r"\b(\d+) (passed|failed|errors?)\b")
+_PYTEST_FINAL = re.compile(r"\b\d+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed)\b.* in [\d.]+s")
+
+
+def pytest_counts(out: str) -> dict:
+    """passed/failed/errors from pytest's final summary line only.
+
+    Failing tests print their own source and assertion text above the summary, and this
+    repository's tests are full of strings like "3 passed" or "1 error". Reading the first
+    match anywhere in the output therefore misreports the run; only the last line that
+    looks like the summary ("... in 1.23s") counts.
+    """
+    counts = {"passed": 0, "failed": 0, "errors": 0}
+    lines = (out or "").splitlines()
+    summary = next((line for line in reversed(lines) if _PYTEST_FINAL.search(line)), "")
+    for number, word in _PYTEST_COUNT.findall(summary):
+        counts["errors" if word.startswith("error") else word] += int(number)
+    return counts
+
+
 def shard_pytest(shard: str) -> dict:
     env = {**os.environ, "PYTHONPATH": str(ROOT / "scripts")}
     env.pop("SHARD_TARGETS", None)
@@ -659,12 +679,8 @@ def shard_pytest(shard: str) -> dict:
         rc = p.returncode
     except Exception as exc:  # noqa: BLE001
         out, rc = f"{type(exc).__name__}: {exc}", 127
-    m = re.search(r"(\d+) passed", out)
-    passed = int(m.group(1)) if m else 0
-    failed_m = re.search(r"(\d+) failed", out)
-    failed = int(failed_m.group(1)) if failed_m else 0
-    errors_m = re.search(r"(\d+) error", out)
-    errors = int(errors_m.group(1)) if errors_m else 0
+    counts = pytest_counts(out)
+    passed, failed, errors = counts["passed"], counts["failed"], counts["errors"]
     tail = "\n".join(out.strip().splitlines()[-12:])
     findings = []
     if rc != 0:

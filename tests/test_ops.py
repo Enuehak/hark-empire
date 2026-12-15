@@ -211,8 +211,8 @@ class FakeSh:
         self.pip_out = pip_out or '{"dependencies": []}'
         self.npm_out = npm_out or '{"metadata": {"vulnerabilities": {"high": 1}}}'
 
-    def __call__(self, cmd, cwd=None, log=None, timeout=900):
-        self.calls.append({"cmd": cmd, "cwd": cwd, "log": log})
+    def __call__(self, cmd, cwd=None, log=None, timeout=900, untrusted=False):
+        self.calls.append({"cmd": cmd, "cwd": cwd, "log": log, "untrusted": untrusted})
         if cmd.startswith("git clone"):
             return (1, 0, "fatal: could not read") if self.fail_clone else (0, 0, "")
         if cmd.startswith("pip-audit"):

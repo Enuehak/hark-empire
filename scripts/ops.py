@@ -8,13 +8,14 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import socket
 import ssl
 import statistics
 import time
 import urllib.parse
 
-from common import OUT, TARGETS, finish, run_command
+from common import OUT, TARGETS, finish, forget_clone_token, run_command
 
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True)
 UTC = datetime.timezone(datetime.timedelta(0))  # Also works on Python 3.10.
@@ -43,6 +44,8 @@ def tls_status(days_left, warn_days=TLS_WARN_DAYS):
 def tls_line(res):
     """마크다운 한 줄. 정상이면 기존 문구('N days left')를 그대로 쓴다."""
     if "tls_days_left" not in res:
+        if res.get("tls_status") == "expired":
+            return f"- TLS: 🚨 만료됨 ({res.get('tls_error', 'certificate has expired')})"
         return f"- TLS: error: {res.get('tls_error', 'unknown')}"
     days, status = res["tls_days_left"], res.get("tls_status") or tls_status(res["tls_days_left"])
     if status == "expired":
@@ -71,9 +74,10 @@ def parse_npm_audit(out):
         return {"counts": {k: v for k, v in meta.items() if isinstance(v, int) and not isinstance(v, bool)}, "parsed": True}
     except (AttributeError, ValueError, TypeError):
         return {"counts": {}, "parsed": False}
-def sh(cmd, cwd=None, log=None, timeout=900):
+def sh(cmd, cwd=None, log=None, timeout=900, untrusted=False):
     t0 = time.time()
-    rc, out = run_command(cmd, cwd=cwd, timeout=timeout)  # 그룹 단위 타임아웃 + 토큰 가림
+    extra = {"untrusted": True} if untrusted else {}  # 기본 호출은 예전 시그니처 그대로(목 객체 호환)
+    rc, out = run_command(cmd, cwd=cwd, timeout=timeout, **extra)  # 그룹 단위 타임아웃 + 토큰 가림
     if log: (LOGS / log).write_text(out[-200000:])
     return rc, int(time.time() - t0), out
 def http_check(url, n=5):
@@ -83,20 +87,46 @@ def http_check(url, n=5):
         parts = out.split()
         if rc == 0 and len(parts) == 6:
             codes.append(parts[0]); samples.append({k: float(v) * 1000 for k, v in zip(["dns", "connect", "tls", "ttfb", "total"], parts[1:])})
-        else: codes.append("ERR"); 
-        time.sleep(0.5)
+        else: codes.append("ERR")
+        if len(codes) < n: time.sleep(0.5)  # 마지막 표본 뒤에는 쉬지 않는다
     res = {"url": url, "codes": codes, "up": sum(c.startswith(("2", "3")) for c in codes), "n": n}
     if samples:
         tot = [s["total"] for s in samples]; res.update(total_ms_median=round(statistics.median(tot)), total_ms_max=round(max(tot)), ttfb_ms_median=round(statistics.median(s["ttfb"] for s in samples)))
     u = urllib.parse.urlparse(url)
     if u.scheme == "https":
-        try:
-            ctx = ssl.create_default_context()
-            with socket.create_connection((u.hostname, u.port or 443), timeout=10) as s, ctx.wrap_socket(s, server_hostname=u.hostname) as ss:
-                exp = datetime.datetime.strptime(ss.getpeercert()["notAfter"], "%b %d %H:%M:%S %Y %Z")
-                res["tls_expires"] = exp.isoformat(); res["tls_days_left"] = tls_days_left(exp); res["tls_status"] = tls_status(res["tls_days_left"])
-        except (OSError, ValueError, KeyError, TypeError) as e: res["tls_error"] = str(e)[:200]
+        res.update(tls_probe(u.hostname, u.port or 443))
     return res
+
+
+X509_V_ERR_CERT_HAS_EXPIRED = 10
+
+
+def cert_expiry(not_after):
+    """getpeercert()["notAfter"] → naive UTC datetime. ssl 의 파서라 로캘(%b 월 이름)에 휘둘리지 않는다."""
+    return datetime.datetime.fromtimestamp(ssl.cert_time_to_seconds(not_after), UTC).replace(tzinfo=None)
+
+
+def tls_probe(host, port, connect=socket.create_connection):
+    """TLS 만료 정보. 검증 단계에서 '만료됨'으로 거부된 인증서도 오류가 아니라 expired 로 보고한다.
+
+    예전에는 기본 컨텍스트가 만료 인증서를 핸드셰이크에서 거부해 tls_error 만 남았고,
+    그래서 🚨 만료됨 경고가 정작 만료된 사이트에서는 한 번도 나오지 않았다.
+    """
+    try:
+        ctx = ssl.create_default_context()
+        with connect((host, port), timeout=10) as raw, ctx.wrap_socket(raw, server_hostname=host) as tls:
+            exp = cert_expiry(tls.getpeercert()["notAfter"])
+            days = tls_days_left(exp)
+            return {"tls_expires": exp.isoformat(), "tls_days_left": days, "tls_status": tls_status(days)}
+    except ssl.SSLCertVerificationError as e:
+        out = {"tls_error": str(e)[:200]}
+        if getattr(e, "verify_code", None) == X509_V_ERR_CERT_HAS_EXPIRED:
+            out["tls_status"] = "expired"
+        return out
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return {"tls_error": str(e)[:200]}
+
+
 def target_tag(t):
     """타깃 문자열의 8자 해시 — 이름만 같은 다른 저장소와 클론 경로·로그·docker 태그가 겹치지 않게 한다."""
     return hashlib.sha1(str(t).encode("utf-8")).hexdigest()[:8]
@@ -111,8 +141,13 @@ def repo_scan(t):
         url = repo.replace("https://", f"https://x-access-token:{tok}@") if tok and "github.com" in repo else repo
         rc, _, _ = sh(f"git clone {'-b ' + shlex.quote(br) if br else ''} {shlex.quote(url)} {d}", log=f"{name}_clone.log", timeout=300)
         if rc: return {"target": t, "error": "clone failed (private repo needs EMPIRE_PAT secret)"}
+        # 토큰이 든 URL 이 클론의 .git/config 에 남으면 docker build 컨텍스트(COPY . .)나
+        # 이후 산출물로 새어 나간다. 클론 직후 토큰 없는 주소로 되돌리고, 못 하면 검사를 멈춘다.
+        if url != repo and not forget_clone_token(sh, d, repo, log=f"{name}_remote.log"):
+            shutil.rmtree(d, ignore_errors=True)
+            return {"target": t, "error": "could not remove the token from the clone's remote URL"}
     r = {"target": t}; P = pathlib.Path(d)
-    rc, s, out = sh(f"gitleaks detect --source {shlex.quote(str(d))} --redact --no-banner --report-format json --report-path {LOGS}/{name}_gitleaks.json", log=f"{name}_gitleaks.log", timeout=600)
+    rc, s, out = sh(f"gitleaks detect --source {shlex.quote(str(d))} --redact --no-banner --report-format json --report-path {LOGS}/{name}_gitleaks.json", log=f"{name}_gitleaks.log", timeout=600, untrusted=True)
     try: r["gitleaks_findings"] = len(json.loads(pathlib.Path(f"{LOGS}/{name}_gitleaks.json").read_text() or "[]"))
     except (OSError, ValueError, TypeError): r["gitleaks_findings"] = None
     r["gitleaks_rc"] = rc
@@ -122,7 +157,7 @@ def repo_scan(t):
         for i, q in enumerate(reqs or [str(P)]):
             arg = f"-r {shlex.quote(q)}" if q.endswith(".txt") else shlex.quote(q)
             # 파일마다 로그를 따로 남긴다 — 예전에는 자릿수(len(str(vulns)))가 같아 서로 덮어썼다.
-            rc, _, out = sh(f"pip-audit {arg} -f json --progress-spinner off", log=f"{name}_pip_audit_{i}.log", timeout=600)
+            rc, _, out = sh(f"pip-audit {arg} -f json --progress-spinner off", log=f"{name}_pip_audit_{i}.log", timeout=600, untrusted=True)
             pa = parse_pip_audit(out); vulns += pa["vulns"]; unparsed += 0 if pa["parsed"] else 1
         r["pip_audit_vulns"] = vulns
         if unparsed: r["pip_audit_unparsed"] = unparsed
@@ -130,14 +165,14 @@ def repo_scan(t):
     if locks:
         tot = {}
         for i, l in enumerate(locks):
-            rc, _, out = sh("npm audit --json --package-lock-only", cwd=str(l.parent), log=f"{name}_npm_audit_{i}.log", timeout=300)
+            rc, _, out = sh("npm audit --json --package-lock-only", cwd=str(l.parent), log=f"{name}_npm_audit_{i}.log", timeout=300, untrusted=True)
             na = parse_npm_audit(out)
             for k, v in na["counts"].items(): tot[k] = tot.get(k, 0) + v
             if not na["parsed"]: tot["unparsed"] = tot.get("unparsed", 0) + 1
         r["npm_audit"] = tot
     dfs = [x for x in P.rglob("Dockerfile") if "node_modules" not in str(x)][:2]
     for i, df in enumerate(dfs):
-        rc, s, _ = sh(f"docker build -q -f {shlex.quote(str(df))} -t empire-test-{tag}-{i} {shlex.quote(str(df.parent))}", log=f"{name}_docker_{i}.log", timeout=1500)
+        rc, s, _ = sh(f"docker build -q -f {shlex.quote(str(df))} -t empire-test-{tag}-{i} {shlex.quote(str(df.parent))}", log=f"{name}_docker_{i}.log", timeout=1500, untrusted=True)
         r.setdefault("docker_build", []).append({"dockerfile": str(df.relative_to(P)), "ok": rc == 0, "secs": s})
     return r
 def guarded(check, t):
