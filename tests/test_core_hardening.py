@@ -354,3 +354,108 @@ def test_memory_entry_drops_control_characters_and_stays_one_line(tmp_path, monk
     assert len(lines) == 2
     assert lines[0].endswith(" ab[31m c d - forged\tend") and lines[1].endswith(" 42")
     assert all(line.startswith("- 20") for line in lines)
+
+
+# ---------------------------------------------------------------- cycle 12: gated routes
+
+GATED = {"name": "kortix-web-search", "path": "/v1/router/web-search", "method": "post",
+         "body": {"query": "ok"}, "expect_status": 401, "auth_env": "KORTIX_TOKEN",
+         "expect": "results", "kind": "json"}
+
+
+def _answer(monkeypatch, status, body="", ok=None):
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return {"ok": status < 400 if ok is None else ok, "status": status, "body": body,
+                "ms": 5, **({} if status < 400 else {"error": f"HTTP {status}"})}
+
+    monkeypatch.setattr(agent_probe, "get", fake_get)
+    return calls
+
+
+def test_gated_route_without_token_is_healthy_when_it_refuses(monkeypatch):
+    monkeypatch.delenv("KORTIX_TOKEN", raising=False)
+    calls = _answer(monkeypatch, 401)
+    row = agent_probe.probe_http(GATED)
+    assert (row["ok"], row["gated"], row["error"], agent_probe.diagnose(row)) == (
+        True, True, "", "ok")
+    options = calls[0][1]
+    assert options["method"] == "POST" and json.loads(options["data"]) == {"query": "ok"}
+    assert options["headers"] == {"Content-Type": "application/json"}
+
+
+@pytest.mark.parametrize(("status", "cause"), [
+    (503, "upstream_unavailable"), (404, "not_found"), (0, "unreachable"), (200, "shape_mismatch")])
+def test_gated_route_without_token_reports_a_missing_feature(monkeypatch, status, cause):
+    monkeypatch.delenv("KORTIX_TOKEN", raising=False)
+    _answer(monkeypatch, status, ok=False)
+    row = agent_probe.probe_http(GATED)
+    assert row["ok"] is False and row["error"] == f"expected HTTP 401, got {status}"
+    assert agent_probe.diagnose(row) == cause
+
+
+def test_gated_route_with_token_checks_the_real_answer_and_hides_the_token(monkeypatch):
+    monkeypatch.setenv("KORTIX_TOKEN", " tok-123 ")
+    calls = _answer(monkeypatch, 200, '{"results": []}')
+    row = agent_probe.probe_http(GATED)
+    assert row["ok"] is True and "gated" not in row
+    assert calls[0][1]["headers"]["Authorization"] == "Bearer tok-123"
+    assert "tok-123" not in json.dumps(row)
+    _answer(monkeypatch, 503)
+    down = agent_probe.probe_http(GATED)
+    assert down["ok"] is False and agent_probe.diagnose(down) == "upstream_unavailable"
+    _answer(monkeypatch, 401)
+    assert agent_probe.probe_http(GATED)["ok"] is False  # a rejected token is not healthy
+
+
+@pytest.mark.parametrize("entry", [
+    {"name": "a", "path": "/x"},
+    {"name": "a", "path": "/x", "method": "", "auth_env": None, "expect_status": True},
+    {"name": "a", "path": "/x", "auth_env": "HARK_UNSET_TOKEN", "expect_status": "401"},
+])
+def test_plain_rows_keep_the_plain_request(monkeypatch, entry):
+    monkeypatch.delenv("HARK_UNSET_TOKEN", raising=False)
+    calls = _answer(monkeypatch, 200, "page")
+    row = agent_probe.probe_http(entry)
+    assert row["ok"] is True and calls[0][1] == {"max_bytes": 300000}
+
+
+def test_request_reaches_urllib_with_method_body_and_headers(monkeypatch):
+    seen = {}
+
+    class Reply:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, limit):
+            return b"{}"
+
+    def fake_urlopen(req, timeout):
+        seen.update(method=req.get_method(), data=req.data, auth=req.get_header("Authorization"),
+                    agent=req.get_header("User-agent"))
+        return Reply()
+
+    monkeypatch.setattr(agent_probe.urllib.request, "urlopen", fake_urlopen)
+    res = agent_probe.get("https://example.invalid/x", method="POST", data=b"{}",
+                          headers={"Authorization": "Bearer t"})
+    assert res["ok"] and seen == {"method": "POST", "data": b"{}", "auth": "Bearer t",
+                                  "agent": agent_probe.UA}
+    agent_probe.get("https://example.invalid/x")
+    assert (seen["method"], seen["data"], seen["auth"]) == ("GET", None, None)
+
+
+def test_shipped_manifest_rows_are_well_formed():
+    http, models = agent_probe.load_manifest(agent_code.ROOT / ".github/ci/agent-probes.json")
+    names = [e["name"] for e in http + models]
+    assert names and len(names) == len(set(names))
+    for entry in http:
+        assert isinstance(entry["path"], str) and entry["path"].startswith(("/", "https://"))
+        options, signed = agent_probe.request_options(entry, environ={})
+        assert signed is False and set(options) <= {"method", "data", "headers"}

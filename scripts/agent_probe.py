@@ -30,10 +30,10 @@ GH_MODELS = "https://models.github.ai/inference/chat/completions"
 POLLINATIONS = "https://text.pollinations.ai/openai"
 
 
-def get(url, timeout=20, max_bytes=300000):
+def get(url, timeout=20, max_bytes=300000, **request):
     """Retry one transient read inside the original deadline, including its latency."""
     start = time.monotonic()
-    result = _get_once(url, timeout, max_bytes)
+    result = _get_once(url, timeout, max_bytes, **request)
     if result["status"] in (0, 408, 429, 500, 502, 503, 504):
         delay = result.get("retry_after")
         if delay is None:
@@ -42,15 +42,17 @@ def get(url, timeout=20, max_bytes=300000):
             time.sleep(delay)
             remaining = timeout - (time.monotonic() - start)
             if remaining > 0:
-                result = _get_once(url, remaining, max_bytes)
+                result = _get_once(url, remaining, max_bytes, **request)
                 result["attempts"] = 2
     result["ms"] = int((time.monotonic() - start) * 1000)
     return result
 
 
-def _get_once(url, timeout, max_bytes):
-    req = urllib.request.Request(url, headers={"User-Agent": UA,
-                                              "Accept": "application/json, text/html, */*"})
+def _get_once(url, timeout, max_bytes, method=None, data=None, headers=None):
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"User-Agent": UA,
+                                          "Accept": "application/json, text/html, */*",
+                                          **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read(max_bytes).decode("utf-8", "replace")
@@ -186,10 +188,46 @@ def _json_rules_hold(data, entry):
     return True
 
 
+def request_options(entry, environ=None):
+    """Optional manifest keys "method", "body" (JSON) and "auth_env" as get() keywords.
+
+    "auth_env" names the variable holding a bearer token. Its value never reaches the report.
+    """
+    environ = os.environ if environ is None else environ
+    options, headers = {}, {}
+    method = entry.get("method")
+    if isinstance(method, str) and method.strip():
+        options["method"] = method.strip().upper()
+    if entry.get("body") is not None:
+        options["data"] = json.dumps(entry["body"]).encode()
+        options.setdefault("method", "POST")
+        headers["Content-Type"] = "application/json"
+    name = entry.get("auth_env")
+    token = (environ.get(name) or "").strip() if isinstance(name, str) and name else ""
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if headers:
+        options["headers"] = headers
+    return options, bool(token)
+
+
 def probe_http(entry):
     path = entry["path"]
     url = path if path.startswith("http") else BASE + path
-    res = get(url, max_bytes=entry.get("max_bytes", 300000))
+    options, signed = request_options(entry)
+    res = get(url, max_bytes=entry.get("max_bytes", 300000), **options)
+    gate = entry.get("expect_status")
+    if isinstance(gate, int) and not isinstance(gate, bool) and not signed:
+        # Without a token the route can only prove it is mounted: the expected refusal is
+        # healthy, while 404/502/503 there means the feature behind it is unreachable.
+        alive = res["status"] == gate
+        budget = entry.get("budget_ms", 3000)
+        return {"name": entry["name"], "kind": "http", "url": url, "status": res["status"],
+                "ms": res["ms"], "ok": alive, "gated": True,
+                "within_budget": res["ms"] <= budget, "budget_ms": budget,
+                "expect": f"HTTP {gate}", "expect_found": alive,
+                "attempts": res.get("attempts", 1),
+                "error": "" if alive else f"expected HTTP {gate}, got {res['status']}"}
     expect = entry.get("expect") or ""
     shape_ok = bool(res["body"].strip()) and expect in res["body"]
     if entry.get("kind") == "json" and res["ok"]:
