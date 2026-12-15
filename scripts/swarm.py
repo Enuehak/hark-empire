@@ -1407,6 +1407,20 @@ def main() -> int:
     return aggregate(Path(args.artifacts), publish)
 
 
+def finding_severity_counts(shards: list) -> dict:
+    """샤드 findings의 severity별 개수(error/warn/other). 깨진 레코드는 건너뛴다."""
+    counts = {"error": 0, "warn": 0, "other": 0}
+    for rec in shards or []:
+        if not isinstance(rec, dict):
+            continue
+        for item in rec.get("findings") or []:
+            if not isinstance(item, dict):
+                continue
+            severity = item.get("severity")
+            counts[severity if severity in ("error", "warn") else "other"] += 1
+    return counts
+
+
 if __name__ == "__main__":
     sys.exit(main())
 
