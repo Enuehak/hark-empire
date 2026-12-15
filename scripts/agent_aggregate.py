@@ -923,11 +923,17 @@ def failure_share_percent(records):
     shard list cannot kill the aggregate report. A record counts as failed
     when its ``ok`` flag is falsy, matching ``failure_cause_counts``.
     """
-    dicts = [rec for rec in records or [] if isinstance(rec, dict)]
-    if not dicts:
+    try:
+        iterator = iter(records)
+    except TypeError:
         return 0.0
-    failed = sum(1 for rec in dicts if not rec.get("ok"))
-    return round(failed * 100.0 / len(dicts), 1)
+    total = failed = 0
+    for rec in iterator:
+        if isinstance(rec, dict):
+            total += 1
+            if not rec.get("ok"):
+                failed += 1
+    return round(failed * 100.0 / total, 1) if total else 0.0
 
 
 if __name__ == "__main__":
