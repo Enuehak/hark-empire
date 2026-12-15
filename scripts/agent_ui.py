@@ -93,6 +93,21 @@ def viewports():
     return all_views
 
 
+def viewport_area(viewport):
+    """Viewport pixel area (width * height); 0 for missing/invalid/non-positive dims."""
+    try:
+        if isinstance(viewport, dict):
+            width, height = viewport.get("width"), viewport.get("height")
+        else:
+            width, height = viewport
+        width, height = int(width), int(height)
+    except (TypeError, ValueError):
+        return 0
+    if width <= 0 or height <= 0:
+        return 0
+    return width * height
+
+
 def pages():
     raw = (os.environ.get("UI_PAGES") or "").strip()
     if not raw:
