@@ -633,6 +633,30 @@ def failure_cause_counts(records):
     return counts
 
 
+def down_names(records):
+    """Names of not-ok probe records, de-duplicated in first-seen order.
+
+    Pure and total: non-dict records and missing/blank/non-str names are
+    skipped instead of raising, so a malformed probe entry cannot kill
+    the aggregate report (unlike the inline ``r["name"]`` comprehension).
+    """
+    names = []
+    seen = set()
+    try:
+        iterator = iter(records or [])
+    except TypeError:
+        return names
+    for rec in iterator:
+        if not isinstance(rec, dict) or rec.get("ok"):
+            continue
+        name = rec.get("name")
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            continue
+        seen.add(name)
+        names.append(name)
+    return names
+
+
 def capped_lines(items, cap=8):
     """First ``cap`` items as markdown bullets, noting how many were cut."""
     items = list(items or [])
