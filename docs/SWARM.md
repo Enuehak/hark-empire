@@ -228,3 +228,53 @@ GITHUB_OUTPUT=/tmp/plan.txt python scripts/swarm.py plan --lanes "ui-mobile,prob
 `count=`(잡힌 샤드 수), `names=`(쉼표로 이은 샤드 이름) 세 줄이
 쓰인다. 집계 숫자가 이상하면 샤드를 다시 돌리기 전에 이 세 줄로
 계획 단계에서 몇 개가 잡혔는지부터 대조한다.
+
+## 스웜 결과 확인 (2014)
+
+스웜을 돌린 뒤에는 결과 숫자만 보지 말고, 계획 단계에서 잡힌 샤드 수와
+실제로 끝난 샤드 이름이 서로 맞는지부터 대조한다. 계획이 어긋난 상태에서는
+개별 샤드의 성공·실패를 해석해도 의미가 없다.
+
+### 1. 계획 샤드 수 대조
+
+```bash
+GITHUB_OUTPUT=/tmp/plan.txt python scripts/swarm.py plan --lanes ""
+grep -E '^(count|names)=' /tmp/plan.txt
+```
+
+- `count=` 값과 `names=`에 쉼표로 이어진 이름 개수가 같아야 한다.
+- 전체 실행이면 위 실측 기준으로 샤드 20개가 잡힌다. 개수가 다르면
+  `.github/ci/swarm-matrix.json` 정의가 바뀐 것이므로, 결과를 판정하기 전에
+  이 문서의 실측 절부터 다시 재서 고친다.
+
+일부 레인만 돌렸을 때는 같은 방식으로 확인한다.
+
+```bash
+GITHUB_OUTPUT=/tmp/plan.txt python scripts/swarm.py plan --lanes "ui-mobile,probe"
+grep -E '^(count|names)=' /tmp/plan.txt
+# 실측 기준: count=5
+# names=ui-mobile-home,ui-mobile-chat,ui-mobile-workers,ui-mobile-mc,probe-endpoints
+```
+
+### 2. 실패 샤드 해석 순서
+
+1. 브라우저가 필요한 샤드 13개가 한꺼번에 실패하면 개별 페이지 문제보다
+   브라우저 설치·실행 환경 문제를 먼저 의심한다.
+2. 브라우저 없이 도는 샤드 7개(`ttfb`·`ruff`·`pytest`·`secrets`·
+   `intel` 2개·`probe`)만 따로 확인하면, 브라우저 환경이 막힌 상황에서도
+   측정 자체는 이어갈 수 있다.
+3. TTFB 경고는 옛 문서 값이 아니라 코드 상수 기준 2,000ms로 해석한다.
+
+### 3. 로컬 검증 명령
+
+문서나 코드를 고친 뒤에는 아래 두 명령이 모두 통과해야 결과를 확정한다.
+
+```bash
+PYTHONPATH=scripts ~/workspace/tools/venv/bin/python -m pytest tests -q --ignore=tests/test_e2e.py
+~/workspace/tools/venv/bin/ruff check --isolated --select E9,F63,F7,F82 scripts tests
+git diff --stat
+git status --short
+```
+
+`git diff --stat`으로 변경 파일이 의도한 범위 안에 있는지 확인하고,
+비밀값이 문서·로그·결과 파일에 들어가지 않았는지 마지막으로 점검한다.
