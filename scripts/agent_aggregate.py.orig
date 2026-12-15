@@ -657,6 +657,32 @@ def down_names(records):
     return names
 
 
+def slowest_records(records, limit=3):
+    """Slowest probe records as ``[{"name": ..., "ms": ...}]``, slowest first.
+
+    Pure and total: non-dict records, missing/blank names and non-numeric
+    (or boolean) ``ms`` values are skipped, never raises, so a malformed
+    probe record cannot kill the aggregate report. Ties break by name so
+    the ordering is deterministic across runs.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        limit = 3
+    if limit <= 0:
+        return []
+    rows = []
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        name, ms = rec.get("name"), rec.get("ms")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if isinstance(ms, bool) or not isinstance(ms, (int, float)):
+            continue
+        rows.append({"name": name, "ms": ms})
+    rows.sort(key=lambda r: (-r["ms"], r["name"]))
+    return rows[:limit]
+
+
 def capped_lines(items, cap=8):
     """First ``cap`` items as markdown bullets, noting how many were cut."""
     items = list(items or [])

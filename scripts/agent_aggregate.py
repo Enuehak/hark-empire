@@ -808,6 +808,32 @@ def status_counts(results):
     return counts
 
 
+def error_names(records):
+    """Names of failed records, order-preserving and de-duplicated.
+
+    A record counts as failed when ``ok`` is falsy (matching the probe
+    ``down`` list in ``main``) or it carries a truthy ``error`` field.
+    Pure and total: non-dict records, missing/blank/non-str names, and
+    ``None`` input are skipped, never raising, so a malformed shard or
+    probe record cannot kill the aggregate report.
+    """
+    names = []
+    seen = set()
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("ok") and not rec.get("error"):
+            continue
+        name = rec.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        name = name.strip()
+        if name not in seen:
+            seen.add(name)
+            names.append(name)
+    return names
+
+
 if __name__ == "__main__":
     main()
 
