@@ -20,6 +20,7 @@ import ast
 import difflib
 import hashlib
 import json
+import logging
 import os
 import posixpath
 import re
@@ -140,12 +141,19 @@ def run_group(cmd, *, timeout, **kwargs):
     except subprocess.TimeoutExpired:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except (OSError, AttributeError):
-            proc.kill()
+        except (OSError, AttributeError) as group_error:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass  # The child exited before it could be killed.
+            except OSError as kill_error:
+                logging.getLogger(__name__).warning("Process cleanup failed: %s; %s", group_error, kill_error)
         try:
             proc.communicate(timeout=10)
         except subprocess.TimeoutExpired:
-            pass
+            logging.getLogger(__name__).warning("Timed out while draining output after stopping the command")
+        except OSError as drain_error:
+            logging.getLogger(__name__).warning("Could not drain output after stopping the command: %s", drain_error)
         raise
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
