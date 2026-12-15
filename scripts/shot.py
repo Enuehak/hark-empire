@@ -1,3 +1,15 @@
+def screenshot_paths(base):
+    """Return the desktop/mobile screenshot paths written for ``base``.
+
+    Mirrors the naming below (``f"{base}_{name}.png"``) so callers can
+    predict output files without duplicating the viewport names.
+    """
+    prefix = str(base).strip()
+    if not prefix:
+        raise ValueError("base must not be empty")
+    return [f"{prefix}_desktop.png", f"{prefix}_mobile.png"]
+
+
 import sys
 
 VIEWPORTS = (
