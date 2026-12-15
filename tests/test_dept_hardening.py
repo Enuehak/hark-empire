@@ -278,3 +278,81 @@ def test_publish_reports_failure_when_git_or_gh_cannot_run(tmp_path, monkeypatch
     assert swarm.aggregate(artifacts, publish=True) == 1
     assert commands[-1][:2] == ["git", "checkout"]
     assert "TimeoutExpired" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- cycle 7: per-target isolation
+
+def _run_ops_main(monkeypatch, targets, **patches):
+    reports = []
+    monkeypatch.setattr(ops, "TARGETS", targets)
+    monkeypatch.setattr(ops, "finish", lambda _dept, _title, md, data: reports.append((md, data)))
+    for name, value in patches.items():
+        monkeypatch.setattr(ops, name, value)
+    with pytest.raises(SystemExit) as exc:
+        ops.main()
+    return exc.value.code, reports[0]
+
+
+def test_one_crashing_http_check_keeps_the_other_targets_and_fails_the_run(monkeypatch):
+    def check(url):
+        if "bad" in url:
+            raise RuntimeError("resolver exploded")
+        return {"url": url, "codes": ["200"], "up": 1, "n": 1}
+
+    code, (md, data) = _run_ops_main(monkeypatch, ["http://bad.test", "http://good.test"], http_check=check)
+    assert code == 1
+    assert data[0]["crashed"] is True and data[0]["error"] == "RuntimeError: resolver exploded"
+    assert data[1]["up"] == 1
+    assert "- ERROR: RuntimeError: resolver exploded" in md and "## HTTP: http://good.test" in md
+
+
+def test_a_crashing_repo_scan_is_reported_and_fails_the_run(monkeypatch):
+    def scan(_target):
+        raise PermissionError("unreadable tree")
+
+    code, (md, data) = _run_ops_main(monkeypatch, ["self"], repo_scan=scan)
+    assert code == 1 and data[0]["target"] == "self" and data[0]["crashed"] is True
+    assert any("PermissionError: unreadable tree" in line for line in md)
+
+
+def test_healthy_targets_still_exit_zero(monkeypatch):
+    code, (_md, data) = _run_ops_main(monkeypatch, ["http://good.test"],
+                                      http_check=lambda url: {"url": url, "codes": ["200"], "up": 1, "n": 1})
+    assert code == 0 and "crashed" not in data[0]
+
+
+def test_wait_up_treats_an_http_error_as_a_running_server(monkeypatch):
+    calls = []
+
+    def refuse(url, timeout):
+        calls.append(url)
+        raise ui.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(ui.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(ui.time, "sleep", lambda _s: pytest.fail("must not wait once the server answers"))
+    assert ui.wait_up("http://127.0.0.1:4173") is True and len(calls) == 1
+
+
+def test_wait_up_gives_up_after_the_budget_when_nothing_listens(monkeypatch):
+    naps = []
+    monkeypatch.setattr(ui.urllib.request, "urlopen",
+                        lambda *_a, **_k: (_ for _ in ()).throw(ConnectionRefusedError("refused")))
+    monkeypatch.setattr(ui.time, "sleep", naps.append)
+    assert ui.wait_up("http://127.0.0.1:4173", secs=3) is False and naps == [1, 1, 1]
+
+
+def test_clone_dir_differs_for_same_named_repos_and_branches():
+    names = {ui.clone_dir(t) for t in (
+        "https://github.com/one/app", "https://github.com/two/app",
+        "https://github.com/one/app#dev", "https://github.com/one/app.git")}
+    assert len(names) == 4
+    assert all(ui.re.fullmatch(r"[A-Za-z0-9_]+-[0-9a-f]{8}", name) for name in names)
+    assert ui.clone_dir("https://github.com/one/app") == ui.clone_dir("https://github.com/one/app")
+    assert ui.clone_dir("https://github.com/one/my app; rm -rf x#b").startswith("my_app_rm_rf_x-")
+
+
+def test_safe_shoot_turns_a_browser_failure_into_an_error_string(monkeypatch):
+    monkeypatch.setattr(ui, "shoot", lambda _b, _t: (_ for _ in ()).throw(RuntimeError("Executable doesn't exist")))
+    assert ui.safe_shoot("http://x", "t") == ([], "RuntimeError: Executable doesn't exist")
+    monkeypatch.setattr(ui, "shoot", lambda _b, _t: [{"url": "http://x/"}])
+    assert ui.safe_shoot("http://x", "t") == ([{"url": "http://x/"}], "")

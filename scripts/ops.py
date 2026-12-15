@@ -139,15 +139,20 @@ def repo_scan(t):
         rc, s, _ = sh(f"docker build -q -f {shlex.quote(str(df))} -t empire-test-{tag}-{i} {shlex.quote(str(df.parent))}", log=f"{name}_docker_{i}.log", timeout=1500)
         r.setdefault("docker_build", []).append({"dockerfile": str(df.relative_to(P)), "ok": rc == 0, "secs": s})
     return r
+def guarded(check, t):
+    """한 타깃의 점검이 예외로 죽어도 나머지 타깃 보고서는 남긴다. 죽은 점검은 crashed 로 표시해 실패로 센다."""
+    try: return check(t)
+    except Exception as e:  # noqa: BLE001 - 어떤 타깃 오류든 보고서 한 줄로 바꾼다
+        return {"target": t, "url": t, "crashed": True, "error": f"{type(e).__name__}: {e}"[:300], "up": 0, "n": 0, "codes": []}
 def main():
     md, data = [], []
     for t in TARGETS or ["self"]:
         is_repo = t == "self" or bool(re.match(r"https?://(www\.)?github\.com/[^/]+/[^/#]+/?(#.*)?$", t)) or t.endswith(".git")
         if is_repo:
-            r = repo_scan(t); data.append(r); md += [f"## Repo scan: {t}"] + [f"- {k}: {v}" for k, v in r.items() if k != "target"] + [""]
+            r = guarded(repo_scan, t); data.append(r); md += [f"## Repo scan: {t}"] + [f"- {k}: {v}" for k, v in r.items() if k != "target"] + [""]
         else:
-            r = http_check(t); data.append(r)
-            md += [f"## HTTP: {t}", f"- up {r['up']}/{r['n']} codes {' '.join(r['codes'])}",
+            r = guarded(http_check, t); data.append(r)
+            md += [f"## HTTP: {t}"] + ([f"- ERROR: {r['error']}"] if r.get("crashed") else []) + [f"- up {r['up']}/{r['n']} codes {' '.join(r['codes'])}",
                    f"- total median {r.get('total_ms_median')} ms, max {r.get('total_ms_max')} ms, TTFB median {r.get('ttfb_ms_median')} ms",
                    tls_line(r) if t.startswith("https") else "- TLS: n/a", ""]
     md.append("Logs/reports (secrets redacted): artifact `logs/`.")
