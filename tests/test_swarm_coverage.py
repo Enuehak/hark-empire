@@ -1081,3 +1081,24 @@ def test_pem_header_only_helper_boundaries():
     assert swarm._pem_header_only(lines[:2], 0, len(PEM_HEADER)) is True  # 39 characters does not
     assert swarm._pem_header_only([PEM_HEADER], 0, len(PEM_HEADER)) is True
     assert swarm._pem_header_only([PEM_HEADER + PEM_BODY], 0, len(PEM_HEADER)) is False
+
+
+@pytest.mark.parametrize("key_type", ["RSA", "EC", "OPENSSH", ""])
+def test_private_key_header_fixture_without_body_is_not_hard_secret(tmp_path, monkeypatch, key_type):
+    label = (key_type + " ") if key_type else ""
+    header = "-----BEGIN " + label + "PRIVATE KEY-----"
+    source = (
+        "# test fixture: header-only sample, no key material\n"
+        + 'PEM_HEADER = "' + header + '"\n'
+        + "assert PEM_HEADER.startswith('-----BEGIN')\n"
+    )
+    rec = _scan(tmp_path, monkeypatch, {"tests/test_key_fixture.py": source})
+    assert rec["metrics"]["hard"] == 0
+    assert not any(f["severity"] == "error" for f in rec["findings"])
+
+
+def test_real_pem_body_in_tests_directory_is_still_a_hard_secret(tmp_path, monkeypatch):
+    text = PEM_HEADER + "\\n" + PEM_BODY + "\\n" + PEM_FOOTER + "\\n"
+    rec = _scan(tmp_path, monkeypatch, {"tests/fixtures/real_key_sample.txt": text})
+    assert rec["metrics"]["hard"] == 1
+    assert rec["findings"][0]["severity"] == "error"
