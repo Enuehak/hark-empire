@@ -276,7 +276,7 @@ def test_fractional_retry_after_around_cap():
             delays.append(delay)
             now[0] += delay
 
-        budget = TokenBudget(1000, clock=lambda: now[0], sleep=fake_sleep)
+        budget = TokenBudget(1000, clock=lambda now=now: now[0], sleep=fake_sleep)
         limited = SimpleNamespace(status_code=429, headers={"Retry-After": value}, close=Mock())
         ok = SimpleNamespace(status_code=200, headers={}, close=Mock())
         send = Mock(side_effect=[limited, ok])

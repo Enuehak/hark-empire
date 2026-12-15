@@ -3,6 +3,7 @@
 import datetime
 import hashlib
 import json
+import math
 import os
 import pathlib
 import re
@@ -227,7 +228,7 @@ def http_health_summary(results):
     def _number(value):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        return value if value == value and abs(value) != float("inf") else None
+        return value if math.isfinite(value) else None
 
     rows = [r for r in results if isinstance(r, dict)] if isinstance(results, (list, tuple)) else []
     samples = up = tls_warn = tls_expired = 0

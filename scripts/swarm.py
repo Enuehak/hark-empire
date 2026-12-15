@@ -799,6 +799,27 @@ def gh_search(query: str, per_page: int = 8) -> dict:
     return last
 
 
+def intel_items(data) -> list:
+    """검색 응답에서 쓸 수 있는 저장소 항목만 고른다. 응답이 dict 가 아니거나 항목의 이름·주소가
+    빠졌으면 버리고, 숫자·날짜·주제가 null 이면 0·빈 값으로 채워 정렬·비교가 죽지 않게 한다."""
+    raw = data.get("items") if isinstance(data, dict) else None
+    out = []
+    for it in raw if isinstance(raw, list) else []:
+        if not (isinstance(it, dict) and isinstance(it.get("full_name"), str) and it["full_name"]
+                and isinstance(it.get("html_url"), str)):
+            continue
+        fixed = dict(it)
+        for key in ("stargazers_count", "forks_count"):
+            value = it.get(key)
+            fixed[key] = value if isinstance(value, int) and not isinstance(value, bool) else 0
+        fixed["pushed_at"] = it["pushed_at"] if isinstance(it.get("pushed_at"), str) else ""
+        fixed["topics"] = [t for t in it["topics"] if isinstance(t, str)] if isinstance(it.get("topics"), list) else []
+        fixed["license"] = it["license"] if isinstance(it.get("license"), dict) else None
+        fixed["description"] = it["description"] if isinstance(it.get("description"), str) else ""
+        out.append(fixed)
+    return out
+
+
 def shard_intel(shard: str, topic: str) -> dict:
     recent = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 120 * 86400))
     rows, errors = [], []
@@ -809,7 +830,7 @@ def shard_intel(shard: str, topic: str) -> dict:
             errors.append(f"{label}: {res.get('error')}")
             time.sleep(7 if res.get("status") == 403 else 2)
             continue
-        items = res["data"].get("items", [])
+        items = intel_items(res.get("data"))
         for it in items:
             full = it["full_name"]
             cur = buckets.setdefault(full, {
@@ -955,10 +976,18 @@ def plan_shards(lanes: str, matrix_path: Path) -> int:
     if len(picked) > 20:
         picked = picked[:20]
     matrix = {"include": picked}
-    with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
-        fh.write("matrix=" + json.dumps(matrix, ensure_ascii=False) + "\n")
-        fh.write(f"count={len(picked)}\n")
-        fh.write("names=" + ",".join(s["shard"] for s in picked) + "\n")
+    lines = ["matrix=" + json.dumps(matrix, ensure_ascii=False), f"count={len(picked)}",
+             "names=" + ",".join(s["shard"] for s in picked)]
+    output = os.environ.get("GITHUB_OUTPUT")
+    if not output:  # Actions 밖(로컬 점검)에서는 KeyError 대신 계획만 보여 준다
+        print("\n".join(lines))
+    else:
+        try:
+            with open(output, "a") as fh:
+                fh.write("\n".join(lines) + "\n")
+        except OSError as exc:
+            print(f"GITHUB_OUTPUT 에 쓸 수 없습니다: {output} ({exc})")
+            return 1
     print(f"{len(picked)}개 샤드: " + ", ".join(s["shard"] for s in picked))
     return 0 if picked else 1
 
