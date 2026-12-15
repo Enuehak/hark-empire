@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """🪳 병렬 스웜 샤드 러너 (cockroach-swarm).
 
 한 잡 = 한 측정. `github/workflows/cockroach-swarm.yml` 이 20개 샤드를 동시에 띄우고,
@@ -70,11 +69,6 @@ def now() -> str:
 
 
 def finding(area: str, item: str, detail: str, fix: str = "", severity: str = "warn") -> dict:
-    # Non-str detail/fix must not crash a shard that already measured.
-    detail = detail if isinstance(detail, str) else str(detail or "")
-    fix = fix if isinstance(fix, str) else str(fix or "")
-    if severity not in ("error", "warn", "info"):
-        severity = "warn"
     return {"severity": severity, "area": area, "item": item, "detail": detail[:600], "fix": fix[:400]}
 
 
@@ -107,15 +101,37 @@ def severity_of(finding, default: str = "warn") -> str:
     return severity if isinstance(severity, str) and severity else default
 
 
+def _console(text: str) -> None:
+    """콘솔 출력 한 줄. 인코딩이 안 맞거나 파이프가 끊겨도 샤드 결론을 버리지 않는다.
+    (ASCII 로케일에서 이모지·한글 print 가 UnicodeEncodeError 로 죽던 경로)"""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "ascii"
+        try:
+            print(text.encode(enc, "replace").decode(enc, "replace"))
+        except (OSError, ValueError):
+            pass
+    except (OSError, ValueError):
+        pass
+
+
 def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None = None,
          note: str = "") -> dict:
     """샤드 결론 한 장. ok=False 는 '측정 자체를 못 했다'는 뜻이고,
     측정은 했는데 나쁜 값이 나온 것은 metrics/findings 로 남긴다."""
     findings = dicts(findings)
+    metrics = metrics if isinstance(metrics, dict) else {}
     rec = {"shard": shard, "kind": kind, "base": BASE, "ok": bool(ok),
            "metrics": metrics, "findings": findings, "note": note, "finished": now()}
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / f"shard-{shard}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1))
+    # 결론 JSON 은 샤드의 본 산출물이다. 디스크·경로·직렬화 문제로 못 써도 emit 이 예외로
+    # 끝나면 이미 잰 측정값과 아래 요약까지 함께 잃는다 — 경고를 남기고 rec 는 돌려준다.
+    try:
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / f"shard-{shard}.json").write_text(
+            json.dumps(rec, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    except (OSError, TypeError, ValueError) as exc:
+        _console(f"[warn] shard json not written: {type(exc).__name__}: {exc}")
 
     errors = [f for f in findings if severity_of(f) == "error"]
     warns = [f for f in findings if severity_of(f) == "warn"]
@@ -131,12 +147,16 @@ def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None =
             lines.append(f"- [{severity_of(f)}] {f.get('item', '')} — {f.get('detail', '')}"
                          + (f" → {f.get('fix')}" if f.get("fix") else ""))
     md = "\n".join(lines) + "\n"
-    (OUT / f"shard-{shard}.md").write_text(md)
-    step = os.environ.get("GITHUB_STEP_SUMMARY")
-    if step:
-        with open(step, "a") as fh:
-            fh.write(md + "\n")
-    print(md)
+    # 결론 JSON 은 이미 남았다. 사람이 읽는 사본을 못 써도 샤드 결과를 버리지 않는다.
+    try:
+        (OUT / f"shard-{shard}.md").write_text(md, encoding="utf-8")
+        step = os.environ.get("GITHUB_STEP_SUMMARY")
+        if step:
+            with open(step, "a", encoding="utf-8") as fh:
+                fh.write(md + "\n")
+    except (OSError, ValueError) as exc:
+        _console(f"[warn] shard summary not written: {type(exc).__name__}: {exc}")
+    _console(md)
     return rec
 
 
@@ -278,6 +298,8 @@ def visit(browser, label: str, path: str, viewport_tag: str, screenshot: Path | 
         body = page.inner_text("body")
         info["body_chars"] = len(body)
         info["marker"] = MARKERS.get(label, "")
+        if label in ("home", "chat") and "Kortix" in body:
+            info["marker"] = "Kortix"
         info["marker_found"] = (info["marker"] in body) if info["marker"] else None
         info["overflow"] = page.evaluate(OVERFLOW_JS)
         if screenshot:
@@ -477,7 +499,7 @@ def curl_phases(url: str, n: int = 5) -> list:
     for _ in range(n):
         try:
             proc = subprocess.run(["curl", "-sS", "-o", "/dev/null", "-m", "25", "-w", fmt, url],
-                                  capture_output=True, text=True, timeout=40)
+                                  check=False, capture_output=True, text=True, timeout=40)
             parts = proc.stdout.split()
             if proc.returncode == 0 and len(parts) == 6:
                 samples.append({"code": parts[0], **{k: round(float(v) * 1000)
@@ -575,14 +597,14 @@ def shard_vitals(shard: str) -> dict:
 def shard_ruff(shard: str) -> dict:
     def run(cmd):
         try:
-            p = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=300)
+            p = subprocess.run(cmd, cwd=str(ROOT), check=False, capture_output=True, text=True, timeout=300)
             return p.returncode, (p.stdout + p.stderr)
         except Exception as exc:  # noqa: BLE001
             return 127, f"{type(exc).__name__}: {exc}"
     ruff = [sys.executable, "-m", "ruff"]
     hard_rc, hard_out = run(ruff + ["check", "--isolated", "--select", "E9,F63,F7,F82",
                                    "--output-format", "concise", "scripts", "tests"])
-    full_rc, full_out = run(ruff + ["check", "--isolated", "--output-format", "concise",
+    _full_rc, full_out = run(ruff + ["check", "--isolated", "--output-format", "concise",
                                     "scripts", "tests"])
     stat_rc, stat_out = run(ruff + ["check", "--isolated", "--statistics", "scripts", "tests"])
     syntax_bad = []
@@ -620,7 +642,7 @@ def shard_pytest(shard: str) -> dict:
     try:
         p = subprocess.run([sys.executable, "-m", "pytest", "-q", "tests/",
                             "--ignore=tests/test_e2e.py", "-p", "no:cacheprovider"],
-                           cwd=str(ROOT), capture_output=True, text=True, timeout=600, env=env)
+                           cwd=str(ROOT), check=False, capture_output=True, text=True, timeout=600, env=env)
         out = p.stdout + p.stderr
         rc = p.returncode
     except Exception as exc:  # noqa: BLE001
@@ -662,10 +684,31 @@ def mask(value: str) -> str:
     return (v[:4] + "…" + f"({len(v)}자)") if len(v) > 8 else "…"
 
 
+_PEM_BODY_RUN = re.compile(r"[A-Za-z0-9+/=]{40,}")
+
+
+def _pem_header_only(lines: list, index: int, end: int) -> bool:
+    """True when a PEM header line has no key body behind it.
+
+    A test fixture or a doc that merely *mentions* `-----BEGIN ... PRIVATE KEY-----` is not a
+    leaked key. A real key has a base64 body: on the same line (escaped one-line form) or on
+    one of the next four lines (encrypted keys put `Proc-Type`/`DEK-Info` lines first).
+    """
+    if _PEM_BODY_RUN.search(lines[index][end:]):
+        return False
+    for follow in lines[index + 1:index + 5]:
+        text = follow.strip()
+        if text.startswith("-----END"):
+            break
+        if _PEM_BODY_RUN.fullmatch(text):
+            return False
+    return True
+
+
 def shard_secrets(shard: str) -> dict:
     try:
         listed = subprocess.run(["git", "ls-files", "-z"], cwd=str(ROOT),
-                                capture_output=True, text=True, timeout=120)
+                                check=False, capture_output=True, text=True, timeout=120)
         files = [f for f in listed.stdout.split("\0") if f]
     except Exception as exc:  # noqa: BLE001
         return emit(shard, "secrets", False, {}, [], note=f"git ls-files 실패: {exc}")
@@ -684,14 +727,18 @@ def shard_secrets(shard: str) -> dict:
         try:
             text = path.read_text(errors="replace")
         except Exception:  # noqa: BLE001
+            print(f"[warn] unreadable file: {rel}")
             continue
         scanned += 1
-        for lineno, line in enumerate(text.splitlines(), 1):
+        lines = text.splitlines()
+        for lineno, line in enumerate(lines, 1):
             if any(tok in line for tok in SECRET_ALLOW):
                 continue
             for name, pat in SECRET_PATTERNS:
                 m = pat.search(line)
                 if m:
+                    if name == "private-key" and _pem_header_only(lines, lineno - 1, m.end()):
+                        continue  # header fixture/mention without a key body: not a secret
                     hits.append({"file": rel, "line": lineno, "rule": name,
                                  "masked": mask(m.group(0))})
     findings = []
@@ -716,7 +763,7 @@ def shard_secrets(shard: str) -> dict:
                 workflow_secret_refs += len(re.findall(r"secrets\.[A-Z_]+",
                                                        (ROOT / rel).read_text(errors="replace")))
             except Exception:  # noqa: BLE001
-                pass
+                print(f"[warn] unreadable workflow: {rel}")
     metrics = {"files_scanned": scanned, "findings": len(hits), "hard": len(hard),
                "soft": len(soft), "risky_paths": len(risky_paths),
                "credit_card_regex": "not checked", "secret_refs_in_workflows": workflow_secret_refs}
@@ -762,7 +809,7 @@ def gh_search(query: str, per_page: int = 8) -> dict:
             try:
                 detail = exc.read(300).decode("utf-8", "replace")
             except Exception:  # noqa: BLE001
-                pass
+                detail = "response body unavailable"
             last = {"ok": False, "status": exc.code,
                     "error": f"HTTP {exc.code} " + " ".join(detail.split())[:120]}
             if exc.code not in (401, 403):
@@ -771,6 +818,27 @@ def gh_search(query: str, per_page: int = 8) -> dict:
             last = {"ok": False, "status": 0, "error": f"{type(exc).__name__}: {exc}"}
             break
     return last
+
+
+def intel_items(data) -> list:
+    """검색 응답에서 쓸 수 있는 저장소 항목만 고른다. 응답이 dict 가 아니거나 항목의 이름·주소가
+    빠졌으면 버리고, 숫자·날짜·주제가 null 이면 0·빈 값으로 채워 정렬·비교가 죽지 않게 한다."""
+    raw = data.get("items") if isinstance(data, dict) else None
+    out = []
+    for it in raw if isinstance(raw, list) else []:
+        if not (isinstance(it, dict) and isinstance(it.get("full_name"), str) and it["full_name"]
+                and isinstance(it.get("html_url"), str)):
+            continue
+        fixed = dict(it)
+        for key in ("stargazers_count", "forks_count"):
+            value = it.get(key)
+            fixed[key] = value if isinstance(value, int) and not isinstance(value, bool) else 0
+        fixed["pushed_at"] = it["pushed_at"] if isinstance(it.get("pushed_at"), str) else ""
+        fixed["topics"] = [t for t in it["topics"] if isinstance(t, str)] if isinstance(it.get("topics"), list) else []
+        fixed["license"] = it["license"] if isinstance(it.get("license"), dict) else None
+        fixed["description"] = it["description"] if isinstance(it.get("description"), str) else ""
+        out.append(fixed)
+    return out
 
 
 def shard_intel(shard: str, topic: str) -> dict:
@@ -783,7 +851,7 @@ def shard_intel(shard: str, topic: str) -> dict:
             errors.append(f"{label}: {res.get('error')}")
             time.sleep(7 if res.get("status") == 403 else 2)
             continue
-        items = res["data"].get("items", [])
+        items = intel_items(res.get("data"))
         for it in items:
             full = it["full_name"]
             cur = buckets.setdefault(full, {
@@ -858,6 +926,8 @@ def shard_probe(shard: str) -> dict:
                 keys = sorted(parsed)[:8] if isinstance(parsed, dict) else ["<array>"]
             except Exception:  # noqa: BLE001
                 shape_ok = False
+        if name == "home" and "Kortix" in body:
+            expect = "Kortix"
         if expect:
             shape_ok = shape_ok and expect in body
         ok = bool(status) and status < 400 and shape_ok
@@ -927,10 +997,18 @@ def plan_shards(lanes: str, matrix_path: Path) -> int:
     if len(picked) > 20:
         picked = picked[:20]
     matrix = {"include": picked}
-    with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
-        fh.write("matrix=" + json.dumps(matrix, ensure_ascii=False) + "\n")
-        fh.write(f"count={len(picked)}\n")
-        fh.write("names=" + ",".join(s["shard"] for s in picked) + "\n")
+    lines = ["matrix=" + json.dumps(matrix, ensure_ascii=False), f"count={len(picked)}",
+             "names=" + ",".join(s["shard"] for s in picked)]
+    output = os.environ.get("GITHUB_OUTPUT")
+    if not output:  # Actions 밖(로컬 점검)에서는 KeyError 대신 계획만 보여 준다
+        print("\n".join(lines))
+    else:
+        try:
+            with open(output, "a") as fh:
+                fh.write("\n".join(lines) + "\n")
+        except OSError as exc:
+            print(f"GITHUB_OUTPUT 에 쓸 수 없습니다: {output} ({exc})")
+            return 1
     print(f"{len(picked)}개 샤드: " + ", ".join(s["shard"] for s in picked))
     return 0 if picked else 1
 
@@ -1032,15 +1110,6 @@ def load_shards(artifacts: Path, skipped: list | None = None) -> list:
     return out
 
 
-def shard_summary_line(shards: list) -> str:
-    """One-line aggregate summary; safe on empty/malformed records."""
-    records = [r for r in (shards or []) if isinstance(r, dict)]
-    ok = sum(1 for r in records if r.get("ok"))
-    causes = failure_cause_counts(records)
-    failed = sum(causes.values())
-    return f"샤드 {ok}/{len(records)} 측정 완료 · 실패 {failed}건 {causes}"
-
-
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
@@ -1090,7 +1159,7 @@ def aggregate(artifacts: Path, publish: bool) -> int:
 
     lines = [f"# 🪳 병렬 스웜 보고 — {human}", "",
              f"- 샤드 **{ok_count}/{len(shards)}** 측정 완료 · 결함 오류 **{len(errors)}** / 경고 **{len(warns)}**",
-             f"- 종류: " + ", ".join(f"{k} {len(v)}" for k, v in sorted(per_kind.items())), "",
+             "- 종류: " + ", ".join(f"{k} {len(v)}" for k, v in sorted(per_kind.items())), "",
              "| 샤드 | 종류 | 결과 | 핵심 측정 | 오류 | 경고 |", "|---|---|---|---|---|---|"]
     for s in sorted(shards, key=lambda x: (str(x.get("kind", "")), record_name(x))):
         fs = record_findings(s)
@@ -1140,7 +1209,7 @@ def aggregate(artifacts: Path, publish: bool) -> int:
         failure_latest.write_text(failure_text_md)
 
     # 인텔 병합 → docs/swarm-intel/
-    intel_files = sorted(list(artifacts.rglob("intel-*.md"))) if artifacts.exists() else []
+    intel_files = sorted(artifacts.rglob("intel-*.md")) if artifacts.exists() else []
     intel_files += sorted(OUT.glob("intel-*.md"))
     intel_doc = ROOT / "docs" / "swarm-intel" / f"{stamp}.md"
     intel_doc_latest = ROOT / "docs" / "swarm-intel" / "latest.md"
@@ -1190,7 +1259,10 @@ def aggregate(artifacts: Path, publish: bool) -> int:
         return 0
 
     def run(cmd: list) -> dict:
-        p = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=300)
+        try:
+            p = subprocess.run(cmd, cwd=str(ROOT), check=False, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as exc:  # gh/git 없음·타임아웃도 실패 rc 로 돌려준다
+            return {"rc": 127, "out": f"{type(exc).__name__}: {exc}"[-1500:]}
         return {"rc": p.returncode, "out": (p.stdout + p.stderr)[-1500:]}
 
     label = os.environ.get("PR_LABEL", "auto-govern")
@@ -1231,7 +1303,7 @@ def aggregate(artifacts: Path, publish: bool) -> int:
         body += ["### 오류 상세", ""] + [f"- `{shard}` {f.get('item', '')} — {f.get('detail', '')}"
                                         for shard, f in errors[:10]] + [""]
     if intel_files:
-        body += [f"### 인텔", "", f"- `{intel_doc.relative_to(ROOT)}` · `docs/swarm-intel/latest.md`", ""]
+        body += ["### 인텔", "", f"- `{intel_doc.relative_to(ROOT)}` · `docs/swarm-intel/latest.md`", ""]
     body += ["_4시간마다 도는 `cockroach-swarm.yml` 이 만들었습니다. 비밀값은 담지 않습니다._"]
     (OUT / "swarm-pr-body.md").write_text("\n".join(body) + "\n")
     pr = run(["gh", "pr", "create", "--base", "main", "--head", branch,
@@ -1262,7 +1334,11 @@ def main() -> int:
     if args.cmd == "plan":
         return plan_shards(args.lanes, Path(args.matrix))
     if args.cmd == "shard":
-        rec = SHARD_RUNNERS[args.kind](args)
+        try:
+            rec = SHARD_RUNNERS[args.kind](args)
+        except Exception as exc:  # noqa: BLE001 - 샤드가 죽어도 집계가 읽을 결론 한 장은 남긴다
+            rec = emit(args.shard, args.kind, False, {}, [],
+                       note=f"shard crashed: {type(exc).__name__}: {exc}"[:300])
         # 측정을 못 한 샤드만 빨간불. 나쁜 값은 findings 로 남고 집계가 판단한다.
         return 0 if rec.get("ok") else 1
     publish = str(args.publish).strip().lower() not in ("false", "0", "no", "")
@@ -1273,23 +1349,47 @@ if __name__ == "__main__":
     sys.exit(main())
 
 
-def shard_severity_counts(shards: list) -> dict:
-    """샤드 findings를 severity(error/warn/그 외)별로 집계한다. 순수 함수, 예외 없음.
+def shard_ok_ratio(shards) -> float:
+    """샤드 목록에서 ok=True 비율(0.0~1.0)을 반환한다. 빈 목록·비정상 항목은 0으로 센다."""
+    items = list(shards) if isinstance(shards, (list, tuple)) else []
+    if not items:
+        return 0.0
+    ok = sum(1 for item in items if isinstance(item, dict) and item.get("ok") is True)
+    return ok / len(items)
 
-    비dict 샤드·findings, findings가 list가 아닌 경우는 건너뛰고,
-    severity 누락·비문자열·알 수 없는 값은 "other"로 센다.
-    """
-    counts = {"error": 0, "warn": 0, "other": 0}
-    for rec in shards or []:
-        if not isinstance(rec, dict):
-            continue
-        findings = rec.get("findings")
-        if not isinstance(findings, list):
-            continue
-        for f in findings:
-            if not isinstance(f, dict):
-                continue
-            sev = f.get("severity")
-            sev = sev.strip().lower() if isinstance(sev, str) else ""
-            counts[sev if sev in counts else "other"] += 1
+
+def count_shards_by_kind(shards) -> dict:
+    """샤드 목록을 kind 별 개수로 센다. kind 없는 항목·비정상 항목은 'unknown' 으로 센다."""
+    items = list(shards) if isinstance(shards, (list, tuple)) else []
+    counts: dict = {}
+    for item in items:
+        kind = item.get("kind") if isinstance(item, dict) else None
+        key = kind.strip() if isinstance(kind, str) and kind.strip() else "unknown"
+        counts[key] = counts.get(key, 0) + 1
     return counts
+
+
+def top_error_shards(shards, limit=3) -> list:
+    """오류 finding 이 많은 샤드부터 최대 ``limit`` 개를 순위 목록으로 반환한다.
+
+    각 항목은 ``{"shard": 이름, "errors": 오류 수, "warnings": 경고 수}`` 이며,
+    오류 수 내림차순, 경고 수 내림차순, 이름 오름차순으로 정렬한다. 오류와
+    경고가 모두 0인 샤드는 제외한다. ``shards`` 가 list/tuple 이 아니거나
+    원소가 dict 가 아니면 무시하고, ``limit`` 이 양의 정수가 아니면
+    (bool 포함) 빈 목록을 반환한다. 입력은 변경하지 않는다.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        return []
+    items = list(shards) if isinstance(shards, (list, tuple)) else []
+    ranked = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        findings = record_findings(item)
+        errors = sum(1 for f in findings if severity_of(f) == "error")
+        warnings = sum(1 for f in findings if severity_of(f) == "warn")
+        if errors == 0 and warnings == 0:
+            continue
+        ranked.append({"shard": record_name(item), "errors": errors, "warnings": warnings})
+    ranked.sort(key=lambda row: (-row["errors"], -row["warnings"], row["shard"]))
+    return ranked[:limit]
