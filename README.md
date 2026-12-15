@@ -62,3 +62,14 @@ Optional secrets: `LLM_API_KEY` (models), `EMPIRE_PAT` (private repo clone in UI
 ## QA and UI setup
 
 QA/UI cache pinned package downloads. Playwright installs matching Chromium and system dependencies separately. Actions shows setup and check steps; UI reports screenshot/Lighthouse timings per page.
+
+## 빠른 검증 (2010)
+
+릴레이 패치를 제출하기 전에 아래 두 명령을 저장소 루트에서 그대로 실행합니다. 첫 명령은 e2e를 제외한 전체 테스트를 돌리고, 둘째 명령은 치명적인 문법·정의 오류만 빠르게 검사합니다.
+
+```bash
+PYTHONPATH=scripts ~/workspace/tools/venv/bin/python -m pytest tests -q --ignore=tests/test_e2e.py
+~/workspace/tools/venv/bin/ruff check --isolated --select E9,F63,F7,F82 scripts tests
+```
+
+두 명령 모두 종료 코드 0이어야 합니다. 테스트 통과 수가 기준선(1052)보다 줄었거나 ruff가 오류를 보고하면 패치를 올리지 말고, 실패한 테스트 이름과 ruff 출력을 체크포인트에 그대로 기록합니다.
