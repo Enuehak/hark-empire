@@ -710,6 +710,33 @@ def ok_ratio(records):
     return sum(1 for r in rows if r.get("ok")) / len(rows)
 
 
+def latency_summary(records):
+    """Count/min/median/max of latency values in shard/probe records.
+
+    Pure and total: reads ``latency_ms`` (falling back to ``ms``) from
+    dict records only, ignores bools, negatives, NaN/inf and non-numeric
+    values, and never raises on malformed input. Empty input yields
+    ``{"count": 0, "min": None, "median": None, "max": None}``.
+    """
+    values = []
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        value = rec.get("latency_ms", rec.get("ms"))
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if value < 0 or value != value or value == float("inf"):
+            continue
+        values.append(value)
+    if not values:
+        return {"count": 0, "min": None, "median": None, "max": None}
+    values.sort()
+    mid = len(values) // 2
+    median = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+    return {"count": len(values), "min": values[0],
+            "median": median, "max": values[-1]}
+
+
 if __name__ == "__main__":
     main()
 
