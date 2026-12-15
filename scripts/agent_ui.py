@@ -157,6 +157,14 @@ def rect_offscreen(rect, viewport_width, viewport_height, margin=0):
             or right > width + tolerance or bottom > height + tolerance)
 
 
+def horizontal_overflow_px(scroll_width, inner_width):
+    """Pixels of horizontal overflow; 0 when it fits or inputs are unusable."""
+    try:
+        return max(0, scroll_width - inner_width)
+    except TypeError:
+        return 0
+
+
 def http(path, timeout=25):
     req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
     t0 = time.monotonic()
