@@ -165,6 +165,14 @@ class RateLimitTests(unittest.TestCase):
         self.assertEqual(self.budget.used, 600)
         send.assert_called_once()
 
+    def test_budget_waits_for_oldest_charge_only(self):
+        self.budget.charge(600)
+        self.now = 30
+        self.budget.charge(400)
+        self.budget.wait_for_capacity(600)
+        # 가장 오래된 차감(60초 만료)까지 30초만 기다린다
+        self.assertEqual(self.delays, [30])
+
 
 # ── Jake-Worker-Fleet 자동 추가: t12-retry600 (2026-12-14T22:32:00Z)
 def test_retry_after_600_returns_without_retry():

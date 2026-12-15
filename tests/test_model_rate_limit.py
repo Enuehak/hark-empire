@@ -173,6 +173,11 @@ class RateLimitTests(unittest.TestCase):
         # 가장 오래된 차감(60초 만료)까지 30초만 기다린다
         self.assertEqual(self.delays, [30])
 
+    def test_request_cost_many_messages_linear(self):
+        one = request_cost([{"content": "abcd"}])
+        many = request_cost([{"content": "abcd"}] * 10)
+        self.assertEqual(many - one, 9 * (16 + 4))
+
 
 # ── Jake-Worker-Fleet 자동 추가: t12-retry600 (2026-12-14T22:32:00Z)
 def test_retry_after_600_returns_without_retry():
