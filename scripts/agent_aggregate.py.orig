@@ -697,6 +697,19 @@ def failure_cause_top_1840(records):
     return (cause, count)
 
 
+def ok_ratio(records):
+    """Share of dict records with a truthy ``ok`` (0.0-1.0).
+
+    Pure and total: non-dict entries are ignored and an empty or
+    missing input yields 0.0, so a malformed probe list cannot kill
+    the aggregate report.
+    """
+    rows = [r for r in (records or []) if isinstance(r, dict)]
+    if not rows:
+        return 0.0
+    return sum(1 for r in rows if r.get("ok")) / len(rows)
+
+
 if __name__ == "__main__":
     main()
 
