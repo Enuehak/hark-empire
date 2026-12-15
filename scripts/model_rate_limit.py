@@ -141,3 +141,20 @@ def remaining_capacity(limit, used, in_flight=0):
     used = _checked_tokens(used)
     in_flight = _checked_tokens(in_flight)
     return max(0, limit - used - in_flight)
+
+
+def capacity_headroom_ratio(limit, used, in_flight=0):
+    """Fraction of ``limit`` still free after ``used`` and ``in_flight``.
+
+    Pure helper returning a float in ``[0.0, 1.0]``: ``1.0`` when nothing
+    is consumed, ``0.0`` when the budget is full, over-committed, or the
+    limit itself is zero. Inputs are validated like the budget itself
+    (bools, NaN/inf, negatives and non-numbers raise ``ValueError``), so
+    callers can gate or log on headroom without re-deriving the clamping.
+    """
+    limit = _checked_tokens(limit)
+    used = _checked_tokens(used)
+    in_flight = _checked_tokens(in_flight)
+    if limit == 0:
+        return 0.0
+    return min(1.0, max(0.0, (limit - used - in_flight) / limit))

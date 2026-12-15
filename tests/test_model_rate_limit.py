@@ -361,3 +361,33 @@ def test_non_retryable_status_is_returned_once_and_still_charged():
     assert delays == []
     assert budget.used == 100
     failed.close.assert_not_called()
+
+
+def test_capacity_headroom_ratio_full_and_partial():
+    from model_rate_limit import capacity_headroom_ratio
+
+    assert capacity_headroom_ratio(1000, 0) == 1.0
+    assert capacity_headroom_ratio(1000, 250) == 0.75
+    assert capacity_headroom_ratio(1000, 250, 250) == 0.5
+    assert capacity_headroom_ratio(200, 50, 50) == 0.5
+
+
+def test_capacity_headroom_ratio_clamps_at_zero():
+    from model_rate_limit import capacity_headroom_ratio
+
+    assert capacity_headroom_ratio(1000, 1000) == 0.0
+    assert capacity_headroom_ratio(1000, 900, 200) == 0.0
+    assert capacity_headroom_ratio(0, 0) == 0.0
+    assert capacity_headroom_ratio(0, 10) == 0.0
+
+
+def test_capacity_headroom_ratio_rejects_invalid_inputs():
+    from model_rate_limit import capacity_headroom_ratio
+
+    for args in [(-1, 0), (100, -1), (100, 0, -1), (True, 0), (100, float("nan")), (100, float("inf")), ("100", 0), (100, None)]:
+        try:
+            capacity_headroom_ratio(*args)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"args {args!r} should be rejected")
