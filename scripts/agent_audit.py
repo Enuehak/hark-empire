@@ -354,18 +354,44 @@ def _write(path, text, append=False):
         return False
 
 
+def _panel_limit(value, default=6):
+    """max_models 정규화. float·None·문자열은 슬라이스에서 TypeError 로 죽고,
+    음수는 panel()[:-1] 처럼 의도와 달리 거의 전 모델을 호출하므로 입구에서 막는다."""
+    if isinstance(value, bool):
+        return default
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _md_cell(text, limit):
+    """모델이 쓴 감점 문구를 마크다운 표 셀에 안전하게 넣는다 — 파이프·줄바꿈이
+    그대로 들어가면 표 열이 늘고 행이 쪼개진다."""
+    return str(text)[:limit].replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
 def run_audit(ui, probe, max_models=6):
     facts = facts_from(ui or {}, probe or {})
     question = prompt_for(facts)
     calls, verdicts = [], []
     voted = set()
-    for vendor, model, family in panel()[:max_models]:
+    for entry in panel()[:_panel_limit(max_models)]:
+        if isinstance(entry, (str, bytes)):
+            continue  # 길이 3 문자열이 (vendor, model, family)로 언팩되는 것을 막는다
+        try:
+            vendor, model, family = entry
+        except (TypeError, ValueError):
+            continue  # 모양이 틀린 패널 항목 하나가 감사 전체를 죽이지 않게
+        if not all(isinstance(part, str) and part.strip()
+                   for part in (vendor, model, family)):
+            continue
         if family.casefold() in voted:
             continue
         try:
             res = ask(vendor, model, [{"role": "system", "content": SYSTEM},
                                       {"role": "user", "content": question}])
-        except (OSError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 - 벤더 한 곳의 예외가 모은 판정을 잃게 하지 않는다
             res = {"ok": False, "error": type(exc).__name__}
         if not isinstance(res, dict):
             res = {"ok": False, "error": "invalid response"}
@@ -419,7 +445,8 @@ def run_audit(ui, probe, max_models=6):
     if deductions:
         lines += ["", "| 감점 | 근거 | 수정안 | 표 |", "|---|---|---|---|"]
         for d in deductions[:8]:
-            lines.append(f"| {d['item'][:40]} | {d['why'][:60]} | {d['fix'][:40]} | {d['votes']}/{len(verdicts)} |")
+            lines.append(f"| {_md_cell(d['item'], 40)} | {_md_cell(d['why'], 60)} "
+                         f"| {_md_cell(d['fix'], 40)} | {d['votes']}/{len(verdicts)} |")
     _write(OUT / "audit-result.md", "\n".join(lines) + "\n")
     step = os.environ.get("GITHUB_STEP_SUMMARY")
     if step:
