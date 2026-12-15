@@ -111,6 +111,29 @@ def slug(text):
     return re.sub(r"[^a-zA-Z0-9]+", "_", text)[:50].strip("_") or "page"
 
 
+def touch_target_ok(width, height, min_px=44):
+    """True when a tap target meets the minimum size on both axes.
+
+    Pure helper for UI audits: numeric strings are accepted, while booleans,
+    None, non-numeric values, NaN, and infinities are rejected (False). An
+    invalid or non-positive ``min_px`` also yields False rather than
+    silently passing every target.
+    """
+    def _finite_number(value):
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if number - number == 0 else None
+
+    w, h, minimum = _finite_number(width), _finite_number(height), _finite_number(min_px)
+    if w is None or h is None or minimum is None or minimum <= 0:
+        return False
+    return w >= minimum and h >= minimum
+
+
 def http(path, timeout=25):
     req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
     t0 = time.monotonic()
