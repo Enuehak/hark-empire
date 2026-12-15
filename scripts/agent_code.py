@@ -22,6 +22,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import patch_guard  # 같은 디렉터리(scripts/). 경로 규칙은 aggregate 와 공유한다.
@@ -536,43 +537,113 @@ def panel_call(member, phase, prompt, calls):
     return obj
 
 
-def select_patch(panel, judges, prompt, calls, attempt):
-    """Each retry rotates authors and requires fresh agreement on the exact files."""
+# Drafts are written by independent models, so they can be requested at the same time:
+# an attempt then waits for the slowest of the drafts it needs instead of their sum.
+# Each wave asks only as many authors as drafts are still missing, in the same rotation
+# order as before, so the number of model calls (and rate-limit use) does not grow.
+# AI_DRAFT_WORKERS=1 restores strictly one call at a time, each seeing earlier rejections.
+def _draft_workers(raw):
+    try:
+        return max(1, int(raw or 2))
+    except ValueError:
+        return 2
+
+
+DRAFT_WORKERS = _draft_workers(os.environ.get("AI_DRAFT_WORKERS"))
+
+# A model that answered "you can't use me" will answer the same on the next attempt:
+# such a model is dropped for the rest of the run instead of using up a draft slot.
+_DEAD_STATUSES = {401, 403, 404, 410}
+_DEAD_ERRORS = ("no GITHUB_TOKEN", "unknown vendor")
+
+
+def unusable(call):
+    """True when a call record shows a permanent refusal, not a slow or busy provider."""
+    if call.get("ok"):
+        return False
+    error = str(call.get("error") or "")
+    return call.get("status") in _DEAD_STATUSES or error.startswith(_DEAD_ERRORS)
+
+
+def _draft_wave(members, phase, prompt, workers):
+    """Ask several authors at once; results come back in the order of ``members``."""
+    def one(member):
+        own = []  # each call keeps its own record list, merged in a fixed order below
+        try:
+            obj = panel_call(member, phase, prompt, own)
+        except Exception as exc:  # noqa: BLE001 - one broken author must not sink the wave
+            own.append({"vendor": member[0], "model": member[1], "family": member[2],
+                        "phase": phase, "ok": False, "status": None, "ms": None,
+                        "error": type(exc).__name__, "parsed": False})
+            obj = None
+        return obj, own
+
+    if workers <= 1 or len(members) <= 1:
+        return [one(m) for m in members]
+    with ThreadPoolExecutor(max_workers=min(workers, len(members))) as pool:
+        return list(pool.map(one, members))
+
+
+def select_patch(panel, judges, prompt, calls, attempt, dead=None):
+    """Each retry rotates authors and requires fresh agreement on the exact files.
+
+    ``dead`` (a set of (vendor, model)) collects models that refused permanently; they
+    are skipped here and in later attempts of the same run.
+    """
     drafts, errors = [], []
-    families = {m[2] for m in panel}
-    if not panel:
-        return None, ["no models available"]
-    offset = attempt % len(panel)
-    candidates = panel[offset:] + panel[:offset]
+    dead = set() if dead is None else dead
+    usable = [m for m in panel if m[:2] not in dead]
+    families = {m[2] for m in usable}
+    if not usable:
+        return None, ["no models available" if not panel else "every model refused this run"]
+    offset = attempt % len(usable)
+    candidates = usable[offset:] + usable[:offset]
     tried = set()
-    for member in candidates:
-        vendor, model, family = member
-        if len(tried) >= 4:
+    while len(drafts) < 2 and len(tried) < 4:
+        wave, wave_families = [], set()
+        for member in candidates:
+            vendor, model, family = member
+            # One author per wave when running sequentially, so each later author still
+            # sees the earlier rejections in its prompt (the original behaviour).
+            size = 1 if DRAFT_WORKERS <= 1 else 2 - len(drafts)
+            if len(wave) >= min(size, 4 - len(tried)):
+                break
+            if (vendor, model) in tried or any(w[:2] == (vendor, model) for w in wave):
+                continue
+            if len(families) > 1 and (family in wave_families
+                                      or any(d["family"] == family for d in drafts)):
+                continue
+            wave.append(member)
+            wave_families.add(family)
+        if not wave:
             break
-        if (vendor, model) in tried:
-            continue
-        if len(families) > 1 and any(d["family"] == family for d in drafts):
-            continue
-        tried.add((vendor, model))
+        tried.update(m[:2] for m in wave)
         phase = "repair" if attempt or errors else "draft"
         feedback = "\nRejected. Correct these errors:\n" + "\n".join(errors) if errors else ""
-        obj = panel_call(member, phase, prompt + feedback, calls)
-        try:
-            if not obj or not isinstance(obj.get("summary"), str) or not obj["summary"].strip():
-                raise ValueError("return one JSON object with a summary and files")
-            candidate = expand_edits(obj)
-            gate = gate_patch(candidate, verify_edits=True, require_tests=True)
-            problems = gate["problems"]
-            if problems:
-                raise ValueError("; ".join(problems)[:600])
-        except (ValueError, OSError) as exc:
-            calls[-1]["rejected"] = str(exc)[:600]
-            errors.append(calls[-1]["rejected"])
-            continue
-        drafts.append({"vendor": vendor, "model": model, "family": family,
-                       "patch": {**candidate, "files": gate["files"]}, "proposal": obj})
-        if len(drafts) == 2:
-            break
+        results = _draft_wave(wave, phase, prompt + feedback, DRAFT_WORKERS)
+        for member, (obj, own) in zip(wave, results):
+            vendor, model, family = member
+            calls.extend(own)
+            if own and unusable(own[-1]):
+                dead.add((vendor, model))
+            try:
+                if not obj or not isinstance(obj.get("summary"), str) or not obj["summary"].strip():
+                    raise ValueError("return one JSON object with a summary and files")
+                candidate = expand_edits(obj)
+                gate = gate_patch(candidate, verify_edits=True, require_tests=True)
+                problems = gate["problems"]
+                if problems:
+                    raise ValueError("; ".join(problems)[:600])
+            except (ValueError, OSError) as exc:
+                reason = str(exc)[:600]
+                if own:
+                    own[-1]["rejected"] = reason
+                errors.append(reason)
+                continue
+            if len(drafts) < 2 and not (len(families) > 1
+                                        and any(d["family"] == family for d in drafts)):
+                drafts.append({"vendor": vendor, "model": model, "family": family,
+                               "patch": {**candidate, "files": gate["files"]}, "proposal": obj})
     if len(drafts) < 2:
         return None, errors + ["two valid independent drafts required"]
     left, right = [{f["path"]: f["content"] for f in draft["patch"]["files"]}
@@ -580,7 +651,8 @@ def select_patch(panel, judges, prompt, calls, attempt):
     if left == right:
         return drafts[0], []
     authors = {d["family"] for d in drafts}
-    reviewers = [j for j in judges if j[2] not in authors and j[:2] not in tried]
+    reviewers = [j for j in judges if j[2] not in authors and j[:2] not in tried
+                 and j[:2] not in dead]
     if not reviewers:
         return None, ["no independent judge available, resolve the disagreement"]
     anonymous = {key: draft["proposal"] for key, draft in zip("AB", drafts)}
@@ -641,8 +713,10 @@ def main():
                     + SCHEMA)
         feedback = failed_checks = ""
         rejected = {}
+        dead = set()
         for attempt in range(3):
-            final, problems = select_patch(panel, judges, question + feedback, calls, attempt)
+            final, problems = select_patch(panel, judges, question + feedback, calls, attempt,
+                                           dead=dead)
             if not final:
                 patch_report["gate"] = problems
                 patch_report["attempts"].append({"attempt": attempt + 1, "gate": problems,
@@ -709,6 +783,7 @@ def main():
         "work_list": todo,
         "ui_issues": (ui.get("issues") or [])[:10],
         "panel_calls": calls,
+        "unusable_models": sorted(f"{c['vendor']}:{c['model']}" for c in calls if unusable(c)),
         "catalog": rpt_catalog,
         "patch": patch_report,
         "patch_ready": bool(patch_report["verification"]

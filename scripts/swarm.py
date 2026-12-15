@@ -508,7 +508,9 @@ def curl_phases(url: str, n: int = 5) -> list:
     fmt = ("%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} "
            "%{time_starttransfer} %{time_total}")
     samples = []
-    for _ in range(n):
+    for i in range(n):
+        if i:
+            time.sleep(0.4)  # space the samples out, but don't wait after the last one
         try:
             proc = subprocess.run(["curl", "-sS", "-o", "/dev/null", "-m", "25", "-w", fmt, url],
                                   check=False, capture_output=True, text=True, timeout=40)
@@ -516,12 +518,11 @@ def curl_phases(url: str, n: int = 5) -> list:
             if proc.returncode == 0 and len(parts) == 6:
                 samples.append({"code": parts[0], **{k: round(float(v) * 1000)
                                                      for k, v in zip(("dns", "connect", "tls",
-                                                                      "ttfb", "total"), parts[1:])}})
+                                                                      "ttfb", "total"), parts[1:], strict=True)}})
             else:
                 samples.append({"code": "ERR", "error": (proc.stderr or "curl failed")[:120]})
         except Exception as exc:  # noqa: BLE001
             samples.append({"code": "ERR", "error": f"{type(exc).__name__}: {exc}"[:120]})
-        time.sleep(0.4)
     return samples
 
 
@@ -548,7 +549,7 @@ def shard_ttfb(shard: str) -> dict:
                                     f"{TTFB_BUDGET_MS}ms 예산 초과", "서버 응답 캐시·쿼리 확인", "warn"))
     ups = sum(r["up"] for r in rows)
     tt = [r["ttfb_ms_median"] for r in rows if r.get("ttfb_ms_median") is not None]
-    metrics = {"endpoints": len(rows), "up_of": f"{ups}/{len(rows) * 5}",
+    metrics = {"endpoints": len(rows), "up_of": f"{ups}/{sum(len(r['codes']) for r in rows)}",
                "vantage": "github-runner",
                "ttfb_median_ms": round(statistics.median(tt)) if tt else None,
                "ttfb_max_ms": max(tt) if tt else None,
@@ -648,6 +649,26 @@ def shard_ruff(shard: str) -> dict:
     return emit(shard, "ruff", rc_measured, metrics, findings)
 
 
+_PYTEST_COUNT = re.compile(r"\b(\d+) (passed|failed|errors?)\b")
+_PYTEST_FINAL = re.compile(r"\b\d+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed)\b.* in [\d.]+s")
+
+
+def pytest_counts(out: str) -> dict:
+    """passed/failed/errors from pytest's final summary line only.
+
+    Failing tests print their own source and assertion text above the summary, and this
+    repository's tests are full of strings like "3 passed" or "1 error". Reading the first
+    match anywhere in the output therefore misreports the run; only the last line that
+    looks like the summary ("... in 1.23s") counts.
+    """
+    counts = {"passed": 0, "failed": 0, "errors": 0}
+    lines = (out or "").splitlines()
+    summary = next((line for line in reversed(lines) if _PYTEST_FINAL.search(line)), "")
+    for number, word in _PYTEST_COUNT.findall(summary):
+        counts["errors" if word.startswith("error") else word] += int(number)
+    return counts
+
+
 def shard_pytest(shard: str) -> dict:
     env = {**os.environ, "PYTHONPATH": str(ROOT / "scripts")}
     env.pop("SHARD_TARGETS", None)
@@ -659,12 +680,8 @@ def shard_pytest(shard: str) -> dict:
         rc = p.returncode
     except Exception as exc:  # noqa: BLE001
         out, rc = f"{type(exc).__name__}: {exc}", 127
-    m = re.search(r"(\d+) passed", out)
-    passed = int(m.group(1)) if m else 0
-    failed_m = re.search(r"(\d+) failed", out)
-    failed = int(failed_m.group(1)) if failed_m else 0
-    errors_m = re.search(r"(\d+) error", out)
-    errors = int(errors_m.group(1)) if errors_m else 0
+    counts = pytest_counts(out)
+    passed, failed, errors = counts["passed"], counts["failed"], counts["errors"]
     tail = "\n".join(out.strip().splitlines()[-12:])
     findings = []
     if rc != 0:
