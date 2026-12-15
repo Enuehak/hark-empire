@@ -636,5 +636,14 @@ def failure_cause_counts(records):
     return counts
 
 
+def capped_lines(items, cap=8):
+    """First ``cap`` items as markdown bullets, noting how many were cut."""
+    items = list(items or [])
+    lines = [f"- {item}" for item in items[:cap]]
+    if len(items) > cap:
+        lines.append(f"- … 외 {len(items) - cap}건 생략")
+    return lines
+
+
 if __name__ == "__main__":
     main()
