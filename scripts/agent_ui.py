@@ -658,15 +658,12 @@ def contrast_ratio_verdict(foreground, background, large_text=False):
     """
     def parse(colour):
         if isinstance(colour, str):
-            text = colour.strip().lstrip("#")
+            text = colour.strip().removeprefix("#")
+            if len(text) not in (3, 6) or not re.fullmatch(r"[0-9a-fA-F]+", text):
+                return None
             if len(text) == 3:
                 text = "".join(ch * 2 for ch in text)
-            if len(text) != 6:
-                return None
-            try:
-                return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
-            except ValueError:
-                return None
+            return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
         if isinstance(colour, (tuple, list)) and len(colour) == 3:
             channels = []
             for value in colour:
@@ -674,7 +671,7 @@ def contrast_ratio_verdict(foreground, background, large_text=False):
                     return None
                 try:
                     number = float(value)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     return None
                 if not math.isfinite(number) or not 0 <= number <= 255:
                     return None
