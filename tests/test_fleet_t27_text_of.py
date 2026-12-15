@@ -42,3 +42,22 @@ def test_text_of_not_ok_is_empty_even_with_body():
     res = _res()
     res["ok"] = False
     assert code.text_of(res) == ""
+
+
+def test_text_of_truncated_reason_spelling_variants_are_empty():
+    # Providers do not all spell finish_reason in lower case; a truncated or
+    # filtered draft must not slip through on capitalisation or padding.
+    for reason in ("Length", " LENGTH ", "Content_Filter", "\tcontent_filter\n"):
+        assert code.text_of(_res(finish_reason=reason)) == ""
+
+
+def test_text_of_never_falls_back_to_second_choice():
+    truncated = {"message": {"content": "partial"}, "finish_reason": "length"}
+    complete = {"message": {"content": "second"}, "finish_reason": "stop"}
+    body = json.dumps({"choices": [truncated, complete]})
+    assert code.text_of({"ok": True, "body": body}) == ""
+
+
+def test_text_of_returns_content_verbatim():
+    assert code.text_of(_res(content="  hello\n")) == "  hello\n"
+    assert code.text_of(_res(content="")) == ""

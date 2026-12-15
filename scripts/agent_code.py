@@ -106,7 +106,9 @@ def text_of(res):
         return ""
     try:
         choice = json.loads(res["body"])["choices"][0]
-        if choice.get("finish_reason") in ("length", "content_filter"):
+        reason = choice.get("finish_reason")
+        if isinstance(reason, str) and reason.strip().casefold() in (
+                "length", "content_filter"):
             return ""
         content = choice["message"]["content"]
         return content if isinstance(content, str) else ""
