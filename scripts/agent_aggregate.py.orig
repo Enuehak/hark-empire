@@ -863,6 +863,33 @@ def shard_success_rate(records):
     return sum(1 for r in dicts if r.get("ok")) / len(dicts)
 
 
+def median_shard_latency_ms(records):
+    """Median latency (ms) over shard records, or None when none are usable.
+
+    Pure and total: non-dict records and missing/non-numeric/negative
+    ``ms`` (or ``latency_ms``/``duration_ms``) values are ignored, booleans
+    do not count as numbers, and malformed input never raises.
+    """
+    values = []
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        for key in ("ms", "latency_ms", "duration_ms"):
+            value = rec.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if value >= 0:
+                values.append(float(value))
+            break
+    if not values:
+        return None
+    values.sort()
+    mid = len(values) // 2
+    if len(values) % 2:
+        return values[mid]
+    return (values[mid - 1] + values[mid]) / 2
+
+
 if __name__ == "__main__":
     main()
 
