@@ -696,12 +696,21 @@ def _pem_header_only(lines: list, index: int, end: int) -> bool:
     """
     if _PEM_BODY_RUN.search(lines[index][end:]):
         return False
+    body_chars = 0
     for follow in lines[index + 1:index + 5]:
         text = follow.strip()
         if text.startswith("-----END"):
             break
         if _PEM_BODY_RUN.fullmatch(text):
             return False
+        # Keys wrapped into short base64 lines still count as a body once
+        # consecutive lines add up; a lone short word after a fixture does not.
+        if re.fullmatch(r"[A-Za-z0-9+/=]{8,}", text):
+            body_chars += len(text)
+            if body_chars >= 40:
+                return False
+        elif text and ":" not in text:
+            body_chars = 0
     return True
 
 
