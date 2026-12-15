@@ -4,11 +4,13 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
+import sys
 import time
 import urllib.request
 
-from common import OUT, TARGETS, TASK, finish
+from common import OUT, TARGETS, TASK, finish, run_command, stop_group
 from playwright.sync_api import sync_playwright
 
 PATHS = [l.strip() for l in TASK.splitlines() if l.strip().startswith("/")] or ["/"]
@@ -17,11 +19,17 @@ LIGHTHOUSE = pathlib.Path(__file__).resolve().parents[1] / ".github/ci/ui/node_m
 
 def sh(cmd, cwd=None, log=None, timeout=900, env=None):
     t0 = time.monotonic()
-    try: p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, check=False, capture_output=True, text=True, timeout=timeout, env={**os.environ, **(env or {})}); rc, out = p.returncode, p.stdout + p.stderr
-    except subprocess.TimeoutExpired: rc, out = 124, f"timeout after {timeout}s"
-    except OSError as e: rc, out = 127, str(e)
+    rc, out = run_command(cmd, cwd=cwd, timeout=timeout, env=env)
     if log: (LOGS / log).write_text(out[-200000:])
     return rc, round(time.monotonic() - t0, 2), out
+def serve(cmd, cwd=None):
+    """Start a preview server in its own process group so stop_group() also ends the real server, not just the shell."""
+    return subprocess.Popen(cmd, shell=True, cwd=cwd, start_new_session=True)
+def package_scripts(pkg):
+    """package.json scripts as a dict; a broken or oddly shaped file means "no scripts", not a crashed run."""
+    try: scripts = json.loads(pathlib.Path(pkg).read_text()).get("scripts")
+    except (OSError, ValueError, AttributeError): return {}
+    return scripts if isinstance(scripts, dict) else {}
 def slug(s): return re.sub(r"[^a-zA-Z0-9]+", "_", s)[:60]
 def wait_up(url, secs=90):
     for _ in range(secs):
@@ -34,7 +42,7 @@ def shoot(base, tag):
         chromium = playwright.chromium.executable_path
     for p in PATHS:
         u = base.rstrip("/") + p; s = slug(tag + p)
-        rc, shot_seconds, _ = sh(["python", "scripts/shot.py", u, str(SHOTS / s)], timeout=120)
+        rc, shot_seconds, _ = sh([sys.executable, str(pathlib.Path(__file__).with_name("shot.py")), u, str(SHOTS / s)], timeout=120)
         lrc, lighthouse_seconds, _ = sh([
             str(LIGHTHOUSE), u, "--quiet", "--chrome-flags=--headless=new --no-sandbox",
             "--output=json", "--output=html", f"--output-path={LH}/{s}",
@@ -61,28 +69,28 @@ for t in TARGETS:
     repo, _, branch = t.partition("#"); name = slug(repo.split("/")[-1].replace(".git", "")); d = f"/tmp/{name}"; steps = {}
     tok = os.environ.get("EMPIRE_PAT", "")
     url = repo.replace("https://", f"https://x-access-token:{tok}@") if tok and "github.com" in repo else repo
-    rc, s, _ = sh(f"git clone --depth 1 {'-b ' + branch if branch else ''} '{url}' {d}", log=f"{name}_clone.log", timeout=300); steps["clone"] = (rc, s)
+    rc, s, _ = sh(f"git clone --depth 1 {'-b ' + shlex.quote(branch) if branch else ''} {shlex.quote(url)} {d}", log=f"{name}_clone.log", timeout=300); steps["clone"] = (rc, s)
     if rc == 0:
         pkg = pathlib.Path(d, "package.json")
         if pkg.exists():
-            scripts = json.loads(pkg.read_text()).get("scripts", {})
+            scripts = package_scripts(pkg)
             pm = "pnpm" if pathlib.Path(d, "pnpm-lock.yaml").exists() else "yarn" if pathlib.Path(d, "yarn.lock").exists() else "npm"
             inst = {"pnpm": "corepack enable && pnpm install --frozen-lockfile || pnpm install", "yarn": "corepack enable && yarn install", "npm": "npm ci || npm install"}[pm]
             steps["install"] = sh(inst, d, f"{name}_install.log")[:2]
             if "lint" in scripts: steps["lint"] = sh(f"{pm} run lint", d, f"{name}_lint.log")[:2]
             if "build" in scripts: steps["build"] = sh(f"{pm} run build", d, f"{name}_build.log")[:2]
             static = next((x for x in ["dist", "build", "out", "public"] if pathlib.Path(d, x, "index.html").exists()), None)
-            if static: srv = subprocess.Popen(f"python -m http.server 4173 -d {d}/{static}", shell=True); base = "http://127.0.0.1:4173"
+            if static: srv = serve(f"python -m http.server 4173 -d {d}/{static}"); base = "http://127.0.0.1:4173"
             elif "start" in scripts or "preview" in scripts:
-                srv = subprocess.Popen(f"PORT=4173 {pm} run {'preview' if 'preview' in scripts else 'start'} -- --port 4173", shell=True, cwd=d); base = "http://127.0.0.1:4173"
+                srv = serve(f"PORT=4173 {pm} run {'preview' if 'preview' in scripts else 'start'} -- --port 4173", d); base = "http://127.0.0.1:4173"
             else: srv, base = None, None
         else:
             if pathlib.Path(d, "requirements.txt").exists(): steps["install"] = sh("pip install -r requirements.txt", d, f"{name}_install.log")[:2]
             steps["lint"] = sh("ruff check .", d, f"{name}_lint.log")[:2]
-            srv = subprocess.Popen(f"python -m http.server 4173 -d {d}", shell=True) if pathlib.Path(d, "index.html").exists() else None
+            srv = serve(f"python -m http.server 4173 -d {d}") if pathlib.Path(d, "index.html").exists() else None
             base = "http://127.0.0.1:4173" if srv else None
-        pages = shoot(base, name) if base and wait_up(base) else []
-        if srv: srv.kill()
+        try: pages = shoot(base, name) if base and wait_up(base) else []
+        finally: stop_group(srv)  # 포트 4173 을 다음 타깃이 쓸 수 있게 서버 그룹째 정리
     else: pages = []
     data.append({"target": t, "steps": steps, "pages": pages})
     md += [f"## {t}"] + [f"- {k}: {'OK' if v[0] == 0 else 'FAIL rc=' + str(v[0])} ({v[1]}s)" for k, v in steps.items()]

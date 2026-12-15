@@ -106,10 +106,11 @@ def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None =
     """샤드 결론 한 장. ok=False 는 '측정 자체를 못 했다'는 뜻이고,
     측정은 했는데 나쁜 값이 나온 것은 metrics/findings 로 남긴다."""
     findings = dicts(findings)
+    metrics = metrics if isinstance(metrics, dict) else {}
     rec = {"shard": shard, "kind": kind, "base": BASE, "ok": bool(ok),
            "metrics": metrics, "findings": findings, "note": note, "finished": now()}
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / f"shard-{shard}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1))
+    (OUT / f"shard-{shard}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1, default=str))
 
     errors = [f for f in findings if severity_of(f) == "error"]
     warns = [f for f in findings if severity_of(f) == "warn"]
@@ -125,11 +126,15 @@ def emit(shard: str, kind: str, ok: bool, metrics: dict, findings: list | None =
             lines.append(f"- [{severity_of(f)}] {f.get('item', '')} — {f.get('detail', '')}"
                          + (f" → {f.get('fix')}" if f.get("fix") else ""))
     md = "\n".join(lines) + "\n"
-    (OUT / f"shard-{shard}.md").write_text(md)
-    step = os.environ.get("GITHUB_STEP_SUMMARY")
-    if step:
-        with open(step, "a") as fh:
-            fh.write(md + "\n")
+    # 결론 JSON 은 이미 남았다. 사람이 읽는 사본을 못 써도 샤드 결과를 버리지 않는다.
+    try:
+        (OUT / f"shard-{shard}.md").write_text(md)
+        step = os.environ.get("GITHUB_STEP_SUMMARY")
+        if step:
+            with open(step, "a") as fh:
+                fh.write(md + "\n")
+    except OSError as exc:
+        print(f"[warn] shard summary not written: {type(exc).__name__}: {exc}")
     print(md)
     return rec
 
@@ -1204,7 +1209,10 @@ def aggregate(artifacts: Path, publish: bool) -> int:
         return 0
 
     def run(cmd: list) -> dict:
-        p = subprocess.run(cmd, cwd=str(ROOT), check=False, capture_output=True, text=True, timeout=300)
+        try:
+            p = subprocess.run(cmd, cwd=str(ROOT), check=False, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as exc:  # gh/git 없음·타임아웃도 실패 rc 로 돌려준다
+            return {"rc": 127, "out": f"{type(exc).__name__}: {exc}"[-1500:]}
         return {"rc": p.returncode, "out": (p.stdout + p.stderr)[-1500:]}
 
     label = os.environ.get("PR_LABEL", "auto-govern")
@@ -1276,7 +1284,11 @@ def main() -> int:
     if args.cmd == "plan":
         return plan_shards(args.lanes, Path(args.matrix))
     if args.cmd == "shard":
-        rec = SHARD_RUNNERS[args.kind](args)
+        try:
+            rec = SHARD_RUNNERS[args.kind](args)
+        except Exception as exc:  # noqa: BLE001 - 샤드가 죽어도 집계가 읽을 결론 한 장은 남긴다
+            rec = emit(args.shard, args.kind, False, {}, [],
+                       note=f"shard crashed: {type(exc).__name__}: {exc}"[:300])
         # 측정을 못 한 샤드만 빨간불. 나쁜 값은 findings 로 남고 집계가 판단한다.
         return 0 if rec.get("ok") else 1
     publish = str(args.publish).strip().lower() not in ("false", "0", "no", "")
