@@ -175,7 +175,9 @@ def json_of(text):
     if start < 0 or text[:start].rstrip().endswith("[") or text.startswith("["):
         return None
     try:
-        obj = json.loads(text[start:text.rfind("}") + 1], object_pairs_hook=_unique_keys)
+        obj, end = json.JSONDecoder(object_pairs_hook=_unique_keys).raw_decode(text, start)
+        if "{" in text[end:]:  # a second object/fragment after the answer is ambiguous
+            return None
         json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
     except (ValueError, RecursionError):
         return None

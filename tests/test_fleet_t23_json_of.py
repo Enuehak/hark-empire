@@ -20,6 +20,26 @@ def test_nested_answer_with_braces_in_content(wrapper):
     assert code.json_of(wrapper.format(json.dumps(obj))) == obj
 
 
+@pytest.mark.parametrize("text,expected", [
+    ('{"a": 1} }', {"a": 1}),  # a stray closing brace in trailing prose is not a second answer
+    ('설명 {"a": 1} 참고 }', {"a": 1}),
+    ('```json\n{"a": 1}\n``` 설명 }', {"a": 1}),
+    ('{"a": "}"} trailing }', {"a": "}"}),
+])
+def test_trailing_prose_brace_does_not_discard_the_answer(text, expected):
+    assert code.json_of(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    '{"a": 1} 설명 {',  # an unfinished second object is still ambiguous
+    '{"a": {"x": 1, "x": 2}}',  # duplicate keys are rejected at any depth
+    r'{"a": 1, "a": 2}',  # ... including keys that only collide after unescaping
+    '{"v": 1e999}',  # a float that overflows to infinity is not a usable answer
+])
+def test_ambiguous_or_unusable_answers_stay_rejected(text):
+    assert code.json_of(text) is None
+
+
 def candidate(value):
     return {"summary": "update", "files": [{"path": "docs/demo.md", "content": value}]}
 
