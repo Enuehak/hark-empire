@@ -625,7 +625,11 @@ def classify_failure(text):
 def failure_cause_counts(records):
     """Count failure causes over shard records (dicts with error/detail)."""
     counts = {"timeout": 0, "network": 0, "selector": 0, "other": 0}
-    for rec in records or []:
+    try:
+        iterator = iter(records or [])
+    except TypeError:
+        return counts
+    for rec in iterator:
         if not isinstance(rec, dict) or rec.get("ok"):
             continue
         text = rec.get("error") or rec.get("detail") or ""
@@ -681,6 +685,18 @@ def slowest_records(records, limit=3):
         rows.append({"name": name, "ms": ms})
     rows.sort(key=lambda r: (-r["ms"], r["name"]))
     return rows[:limit]
+
+
+def dominant_failure_cause(records):
+    """Most frequent shard failure cause, or None when nothing failed.
+
+    Pure and total: ties resolve in timeout/network/selector/other order
+    (the insertion order of ``failure_cause_counts``), and malformed or
+    empty input yields None instead of raising.
+    """
+    counts = failure_cause_counts(records)
+    cause, top = max(counts.items(), key=lambda item: item[1])
+    return cause if top else None
 
 
 def capped_lines(items, cap=8):
