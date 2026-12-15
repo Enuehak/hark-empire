@@ -47,6 +47,36 @@ def check(code, ok, points, detail):
     return bool(ok)
 
 
+def summarize_checks(checks):
+    """Pure summary of check records: earned/possible points, score, failures.
+
+    Malformed records (non-dict entries, non-numeric or negative points) are
+    tolerated instead of crashing the report: they count as zero points.
+    """
+    earned = possible = 0.0
+    failed = total = 0
+    for entry in checks or []:
+        if not isinstance(entry, dict):
+            continue
+        total += 1
+        try:
+            points = float(entry.get("points", 0))
+        except (TypeError, ValueError):
+            points = 0.0
+        if points != points or points in (float("inf"), float("-inf")) or points < 0:
+            points = 0.0
+        possible += points
+        if entry.get("ok"):
+            earned += points
+        else:
+            failed += 1
+    score = round(100 * earned / possible) if possible else 0
+    earned = int(earned) if earned.is_integer() else earned
+    possible = int(possible) if possible.is_integer() else possible
+    return {"earned": earned, "possible": possible, "score": score,
+            "failed": failed, "total": total}
+
+
 def viewports():
     want = (os.environ.get("UI_VIEWPORTS") or "both").strip().lower()
     all_views = [("360", {"width": 360, "height": 800}, True),
@@ -346,9 +376,8 @@ def main():
     shots = sorted(p.name for p in SCREENS.glob("*.png"))
     check("screenshots", len(shots) >= len(wanted) * len(views), 8, f"{len(shots)} screenshots")
 
-    earned = sum(c["points"] for c in CHECKS if c["ok"])
-    possible = sum(c["points"] for c in CHECKS)
-    score = round(100 * earned / possible) if possible else 0
+    summary = summarize_checks(CHECKS)
+    score = summary["score"]
     report = {
         "kind": "ui-audit",
         "base": BASE,
@@ -371,7 +400,7 @@ def main():
     lines = [f"### UI 자동 점검 ({'/'.join(v[0] for v in views)})"
              f" — {score}/100 ({'통과' if report['passed'] else '개선 필요'})", "",
              f"- 대상: {', '.join(p for _, p in wanted)}",
-             f"- 실패 항목: {sum(1 for c in CHECKS if not c['ok'])}/{len(CHECKS)}",
+             f"- 실패 항목: {summary['failed']}/{summary['total']}",
              f"- 스크린샷: {len(shots)}장 (artifact)",
              f"- 소요: {time.monotonic() - t_start:.0f}s"]
     if browser_error:
