@@ -70,11 +70,6 @@ def now() -> str:
 
 
 def finding(area: str, item: str, detail: str, fix: str = "", severity: str = "warn") -> dict:
-    # Non-str detail/fix must not crash a shard that already measured.
-    detail = detail if isinstance(detail, str) else str(detail or "")
-    fix = fix if isinstance(fix, str) else str(fix or "")
-    if severity not in ("error", "warn", "info"):
-        severity = "warn"
     return {"severity": severity, "area": area, "item": item, "detail": detail[:600], "fix": fix[:400]}
 
 
@@ -662,6 +657,27 @@ def mask(value: str) -> str:
     return (v[:4] + "…" + f"({len(v)}자)") if len(v) > 8 else "…"
 
 
+_PEM_BODY_RUN = re.compile(r"[A-Za-z0-9+/=]{40,}")
+
+
+def _pem_header_only(lines: list, index: int, end: int) -> bool:
+    """True when a PEM header line has no key body behind it.
+
+    A test fixture or a doc that merely *mentions* `-----BEGIN ... PRIVATE KEY-----` is not a
+    leaked key. A real key has a base64 body: on the same line (escaped one-line form) or on
+    one of the next four lines (encrypted keys put `Proc-Type`/`DEK-Info` lines first).
+    """
+    if _PEM_BODY_RUN.search(lines[index][end:]):
+        return False
+    for follow in lines[index + 1:index + 5]:
+        text = follow.strip()
+        if text.startswith("-----END"):
+            break
+        if _PEM_BODY_RUN.fullmatch(text):
+            return False
+    return True
+
+
 def shard_secrets(shard: str) -> dict:
     try:
         listed = subprocess.run(["git", "ls-files", "-z"], cwd=str(ROOT),
@@ -686,12 +702,15 @@ def shard_secrets(shard: str) -> dict:
         except Exception:  # noqa: BLE001
             continue
         scanned += 1
-        for lineno, line in enumerate(text.splitlines(), 1):
+        lines = text.splitlines()
+        for lineno, line in enumerate(lines, 1):
             if any(tok in line for tok in SECRET_ALLOW):
                 continue
             for name, pat in SECRET_PATTERNS:
                 m = pat.search(line)
                 if m:
+                    if name == "private-key" and _pem_header_only(lines, lineno - 1, m.end()):
+                        continue  # header fixture/mention without a key body: not a secret
                     hits.append({"file": rel, "line": lineno, "rule": name,
                                  "masked": mask(m.group(0))})
     findings = []
@@ -1032,34 +1051,6 @@ def load_shards(artifacts: Path, skipped: list | None = None) -> list:
     return out
 
 
-def shard_summary_line(shards: list) -> str:
-    """One-line aggregate summary; safe on empty/malformed records."""
-    records = [r for r in (shards or []) if isinstance(r, dict)]
-    ok = sum(1 for r in records if r.get("ok"))
-    causes = failure_cause_counts(records)
-    failed = sum(causes.values())
-    return f"샤드 {ok}/{len(records)} 측정 완료 · 실패 {failed}건 {causes}"
-
-
-def finding_severity_counts(shards: list) -> dict:
-    """Count findings by severity; malformed records/findings are skipped or 'other'."""
-    counts = {"error": 0, "warn": 0, "info": 0, "other": 0}
-    for rec in shards or []:
-        if not isinstance(rec, dict):
-            continue
-        findings = rec.get("findings")
-        if not isinstance(findings, list):
-            continue
-        for item in findings:
-            if not isinstance(item, dict):
-                counts["other"] += 1
-                continue
-            severity = item.get("severity")
-            key = severity.strip().lower() if isinstance(severity, str) else ""
-            counts[key if key in counts else "other"] += 1
-    return counts
-
-
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
@@ -1290,25 +1281,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
-
-def shard_severity_counts(shards: list) -> dict:
-    """샤드 findings를 severity(error/warn/그 외)별로 집계한다. 순수 함수, 예외 없음.
-
-    비dict 샤드·findings, findings가 list가 아닌 경우는 건너뛰고,
-    severity 누락·비문자열·알 수 없는 값은 "other"로 센다.
-    """
-    counts = {"error": 0, "warn": 0, "other": 0}
-    for rec in shards or []:
-        if not isinstance(rec, dict):
-            continue
-        findings = rec.get("findings")
-        if not isinstance(findings, list):
-            continue
-        for f in findings:
-            if not isinstance(f, dict):
-                continue
-            sev = f.get("severity")
-            sev = sev.strip().lower() if isinstance(sev, str) else ""
-            counts[sev if sev in counts else "other"] += 1
-    return counts
