@@ -625,7 +625,11 @@ def classify_failure(text):
 def failure_cause_counts(records):
     """Count failure causes over shard records (dicts with error/detail)."""
     counts = {"timeout": 0, "network": 0, "selector": 0, "other": 0}
-    for rec in records or []:
+    try:
+        iterator = iter(records or [])
+    except TypeError:
+        return counts
+    for rec in iterator:
         if not isinstance(rec, dict) or rec.get("ok"):
             continue
         text = rec.get("error") or rec.get("detail") or ""
