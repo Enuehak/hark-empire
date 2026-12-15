@@ -152,3 +152,31 @@ def test_docker_failure_records_relative_path_secs_and_quoted_context(tmp_path, 
     assert docker_call["log"] == "demo_docker_0.log"
     # 공백·세미콜론이 든 경로도 gitleaks 인자로 그대로 새지 않는다.
     assert f"--source {shlex.quote(str(root))}" in fake.matching("gitleaks")[0]["cmd"]
+
+
+def test_gitleaks_non_list_report_is_unknown_not_a_fabricated_count(tmp_path, monkeypatch):
+    root = make(tmp_path / "tree")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    report = logs / "demo_gitleaks.json"
+    # dict 는 키 수, 문자열은 글자 수가 발견 건수로 둔갑하면 안 된다.
+    for content in ['{"RuleID": "x", "File": "y"}', '"abc"', "123", "true"]:
+        report.write_text(content)
+        result = scan(tmp_path, monkeypatch, FakeSh(), root)
+        assert result["gitleaks_findings"] is None, content
+
+
+def test_gitleaks_whitespace_only_report_counts_as_empty(tmp_path, monkeypatch):
+    root = make(tmp_path / "tree")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "demo_gitleaks.json").write_text("  \n\t")
+    result = scan(tmp_path, monkeypatch, FakeSh(), root)
+    assert result["gitleaks_findings"] == 0
+
+
+def test_missing_tree_directory_runs_only_gitleaks_without_crashing(tmp_path, monkeypatch):
+    fake = FakeSh(gitleaks=(1, 0, ""))
+    result = scan(tmp_path, monkeypatch, fake, tmp_path / "no-such-tree")
+    assert result == {"target": "target-x", "gitleaks_findings": None, "gitleaks_rc": 1}
+    assert len(fake.calls) == 1

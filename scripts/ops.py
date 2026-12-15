@@ -168,7 +168,10 @@ def repo_scan(t):
 def scan_tree(t, d, name, tag):
     r = {"target": t}; P = pathlib.Path(d)
     rc, s, out = sh(f"gitleaks detect --source {shlex.quote(str(d))} --redact --no-banner --report-format json --report-path {LOGS}/{name}_gitleaks.json", log=f"{name}_gitleaks.log", timeout=600, untrusted=True)
-    try: r["gitleaks_findings"] = len(json.loads(pathlib.Path(f"{LOGS}/{name}_gitleaks.json").read_text() or "[]"))
+    try:
+        report = json.loads(pathlib.Path(f"{LOGS}/{name}_gitleaks.json").read_text().strip() or "[]")
+        # 목록이 아닌 리포트(dict·문자열 등)의 길이를 발견 건수로 지어내지 않는다.
+        r["gitleaks_findings"] = len(report) if isinstance(report, list) else None
     except (OSError, ValueError, TypeError): r["gitleaks_findings"] = None
     r["gitleaks_rc"] = rc
     reqs = [str(x) for x in P.rglob("requirements*.txt") if "node_modules" not in str(x)][:5]
