@@ -641,3 +641,108 @@ def test_format_deadline_naive_pair_and_mismatch():
         format_deadline(aware, now)
     with pytest.raises(TypeError):
         format_deadline("2026-12-15", now)
+
+
+def test_format_duration_just_below_each_unit_boundary():
+    assert format_duration(-0.0) == "0초"
+    assert format_duration(59.999) == "59초"
+    assert format_duration(3599) == "59분 59초"
+    assert format_duration(86399) == "23시간 59분 59초"
+
+
+def test_format_deadline_subsecond_gap_truncates_to_zero():
+    now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    assert format_deadline(now + timedelta(milliseconds=500), now) == "남은 시간: 0초"
+    assert format_deadline(now - timedelta(milliseconds=500), now) == "마감 지남: 0초 초과"
+
+
+def test_reminder_queue_ids_are_never_reused_after_pop_or_cancel():
+    from hark_tasks.reminder_queue import ReminderQueue
+
+    queue = ReminderQueue(capacity=2)
+    first = queue.push("하나", 1.0)
+    second = queue.push("둘", 2.0)
+    assert queue.pop_due(1.0) == ["하나"]
+    assert queue.cancel(second) is True
+    third = queue.push("셋", 3.0)
+    assert third > second > first
+    assert queue.cancel(first) is False
+
+
+def test_reminder_queue_peek_is_idempotent_and_preserves_text():
+    from hark_tasks.reminder_queue import ReminderQueue
+
+    queue = ReminderQueue()
+    queue.push("  앞뒤 공백  ", 0.0)
+    queue.push("과거", -5)
+    assert queue.peek() == (-5.0, "과거")
+    assert queue.peek() == (-5.0, "과거")
+    assert len(queue) == 2
+    assert queue.pop_due(0) == ["과거", "  앞뒤 공백  "]
+
+# --- intervals (pure interval parsing / fixed-grid schedule math) ---
+from hark_tasks.intervals import missed_runs, next_run_after, parse_interval
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("90s", timedelta(seconds=90)),
+        ("1h30m", timedelta(hours=1, minutes=30)),
+        ("1시간 30분", timedelta(hours=1, minutes=30)),
+        ("2일, 3시간", timedelta(days=2, hours=3)),
+        ("1.5h", timedelta(minutes=90)),
+        ("0.1h", timedelta(minutes=6)),
+        (".5s", timedelta(milliseconds=500)),
+        ("500ms", timedelta(milliseconds=500)),
+        ("2 Days 1 Hour", timedelta(days=2, hours=1)),
+        ("45초", timedelta(seconds=45)),
+    ],
+)
+def test_parse_interval_compound_english_and_korean(text, expected):
+    assert parse_interval(text) == expected
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "  ", "90", "-5m", "0s", "0h0m", "1h 2h", "1시간 30min 2h", "1x", "h", "1h junk", "1.2.3h", "1h,", ",1h"]
+)
+def test_parse_interval_rejects_invalid_text(bad):
+    with pytest.raises(ValueError):
+        parse_interval(bad)
+
+
+@pytest.mark.parametrize("bad", [90, None, True, timedelta(hours=1)])
+def test_parse_interval_rejects_non_strings(bad):
+    with pytest.raises(TypeError):
+        parse_interval(bad)
+
+
+def test_next_run_after_is_strict_and_never_drifts():
+    anchor = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    interval = timedelta(minutes=30)
+    assert next_run_after(anchor, interval, anchor - timedelta(hours=2)) == anchor
+    assert next_run_after(anchor, interval, anchor) == anchor + interval
+    late = anchor + timedelta(hours=5, minutes=7)
+    assert next_run_after(anchor, interval, late) == anchor + timedelta(hours=5, minutes=30)
+
+
+def test_missed_runs_counts_grid_times_at_or_before_now():
+    anchor = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    interval = timedelta(minutes=30)
+    assert missed_runs(anchor, interval, anchor - timedelta(seconds=1)) == 0
+    assert missed_runs(anchor, interval, anchor) == 1
+    assert missed_runs(anchor, interval, anchor + timedelta(hours=2, minutes=29)) == 5
+
+
+def test_grid_helpers_reject_bad_interval_and_mixed_awareness():
+    anchor = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    with pytest.raises(ValueError):
+        next_run_after(anchor, timedelta(0), anchor)
+    with pytest.raises(ValueError):
+        missed_runs(anchor, timedelta(minutes=-1), anchor)
+    with pytest.raises(TypeError):
+        next_run_after(anchor, 1800, anchor)
+    with pytest.raises(ValueError):
+        next_run_after(anchor, timedelta(minutes=30), anchor.replace(tzinfo=None))
+    with pytest.raises(TypeError):
+        missed_runs("2026-12-15", timedelta(minutes=30), anchor)
