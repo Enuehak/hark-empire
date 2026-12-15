@@ -140,3 +140,52 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+def security_audit_summary(scans):
+    """repo_scan 결과 목록 → 보안 감사 요약 dict(순수 함수, 입력 변경 없음).
+
+    gitleaks·pip-audit·npm audit 건수를 합산하되, 파싱 실패(unparsed)와
+    gitleaks 결과 불명(None/누락)은 0건으로 숨기지 않고 따로 센다.
+    status: 발견·오류·docker 실패가 있으면 "attention", 그게 없고
+    불명 항목만 있으면 "unknown", 전부 확인됐고 0건이면 "clean".
+    """
+    def _count(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+    rows = [s for s in scans if isinstance(s, dict)] if isinstance(scans, (list, tuple)) else []
+    npm_totals, docker_failures, errors = {}, 0, 0
+    gitleaks = pip_vulns = pip_unparsed = npm_unparsed = gitleaks_unknown = 0
+    for row in rows:
+        if row.get("error"):
+            errors += 1
+            continue
+        if isinstance(row.get("gitleaks_findings"), int) and not isinstance(row.get("gitleaks_findings"), bool):
+            gitleaks += _count(row["gitleaks_findings"])
+        else:
+            gitleaks_unknown += 1
+        pip_vulns += _count(row.get("pip_audit_vulns"))
+        pip_unparsed += _count(row.get("pip_audit_unparsed"))
+        npm = row.get("npm_audit")
+        if isinstance(npm, dict):
+            for severity, count in npm.items():
+                if severity == "unparsed":
+                    npm_unparsed += _count(count)
+                elif _count(count):
+                    npm_totals[str(severity)] = npm_totals.get(str(severity), 0) + _count(count)
+        builds = row.get("docker_build")
+        if isinstance(builds, (list, tuple)):
+            docker_failures += sum(1 for b in builds if isinstance(b, dict) and b.get("ok") is False)
+    npm_vulns = sum(npm_totals.values())
+    findings = gitleaks + pip_vulns + npm_vulns
+    unknown = pip_unparsed + npm_unparsed + gitleaks_unknown
+    if findings or errors or docker_failures:
+        status = "attention"
+    elif unknown or not rows:
+        status = "unknown"
+    else:
+        status = "clean"
+    return {"status": status, "scans": len(rows), "errors": errors,
+            "gitleaks_findings": gitleaks, "pip_audit_vulns": pip_vulns,
+            "npm_audit": npm_totals, "npm_audit_vulns": npm_vulns,
+            "docker_failures": docker_failures, "findings_total": findings,
+            "unknown": unknown}
