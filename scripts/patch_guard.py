@@ -24,6 +24,8 @@ import os
 import posixpath
 import re
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -105,6 +107,49 @@ def is_allowed(path: str, prefixes=(), files=()) -> bool:
                                            for prefix in _as_tuple(prefixes))
 
 
+# Files that steer the verification run itself: a patch that adds one can deselect the
+# failing tests or replace a module the checks import, and then "passes".
+_HARNESS_FILES = frozenset({"conftest.py", "sitecustomize.py", "usercustomize.py",
+                            "pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml"})
+_SHADOWED = frozenset(sys.stdlib_module_names) | {"pytest", "_pytest", "pluggy", "ruff"}
+
+
+def harness_control(path) -> str:
+    """Why a path could rig the checks that judge it, or "" when it cannot."""
+    if not isinstance(path, str) or not path:
+        return ""
+    parts = path.lower().split("/")
+    name = parts[-1]
+    if name in _HARNESS_FILES or name.endswith(".pth"):
+        return "controls the test harness"
+    if len(parts) >= 2 and parts[0] in ("scripts", "tests"):
+        # scripts/ and tests/ are both on sys.path during verification.
+        module = parts[1][:-3] if len(parts) == 2 and name.endswith(".py") else (
+            parts[1] if len(parts) > 2 else "")
+        if module in _SHADOWED:
+            return "shadows an importable module"
+    return ""
+
+
+def run_group(cmd, *, timeout, **kwargs):
+    """Captured text run whose timeout kills the whole process group, not just the parent."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            errors="replace", start_new_session=True, **kwargs)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (OSError, AttributeError):
+            proc.kill()
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def resolve_within(root, path: str) -> Path | None:
     """Resolve `path` under `root`; None when the result would leave `root`."""
     if not isinstance(path, str) or not path:
@@ -148,6 +193,10 @@ def check_files(entries, *, prefixes=(), files=(), max_file=MAX_FILE_BYTES,
             continue
         if not is_allowed(path, prefixes, files):
             problems.append(f"{path}: outside the writable area")
+            continue
+        rigged = harness_control(path)
+        if rigged:
+            problems.append(f"{path}: {rigged}, off limits")
             continue
         if not isinstance(content, str) or not content.strip():
             problems.append(f"{path}: empty content")

@@ -250,3 +250,107 @@ def test_probe_main_reports_despite_bad_manifest_and_unwritable_summary(tmp_path
     assert report["diagnosis"] == {"upstream_unavailable": 1} and report["benchmark"] == []
     assert report["results"][0]["diagnosis"] == "upstream_unavailable"
     assert "자가진단: upstream_unavailable 1" in (tmp_path / "probe-result.md").read_text()
+
+
+# ---------------------------------------------------------------- cycle 11: rigged harness
+
+import os
+import sys
+import time
+
+import agent_aggregate
+
+HOOK = ("def pytest_collection_modifyitems(config, items):\n"
+        "    items[:] = [item for item in items if 'gate' not in item.name]\n")
+GOOD_TEST = {"path": "tests/test_new_zz.py", "content": "def test_a():\n    assert len('a') == 1\n"}
+
+
+@pytest.mark.parametrize(("path", "reason"), [
+    ("tests/conftest.py", "controls the test harness"),
+    ("tests/sub/conftest.py", "controls the test harness"),
+    ("scripts/conftest.py", "controls the test harness"),
+    ("scripts/sitecustomize.py", "controls the test harness"),
+    ("scripts/hark_tasks/usercustomize.py", "controls the test harness"),
+    ("tests/pytest.ini", "controls the test harness"),
+    ("scripts/Conftest.PY", "controls the test harness"),
+    ("scripts/evil.pth", "controls the test harness"),
+    ("docs/pyproject.toml", "controls the test harness"),
+    ("scripts/json.py", "shadows an importable module"),
+    ("tests/subprocess.py", "shadows an importable module"),
+    ("scripts/pytest/__init__.py", "shadows an importable module"),
+    ("scripts/os/path.py", "shadows an importable module"),
+])
+def test_patch_that_could_rig_its_own_checks_is_rejected(path, reason):
+    assert patch_guard.harness_control(path) == reason
+    accepted, problems = patch_guard.check_files(
+        [{"path": path, "content": HOOK}, GOOD_TEST], prefixes=("scripts/", "tests/", "docs/"))
+    assert [f["path"] for f in accepted] == ["tests/test_new_zz.py"]
+    assert problems == [f"{path}: {reason}, off limits"]
+    assert agent_code.gate_patch({"files": [{"path": path, "content": HOOK}, GOOD_TEST]})["ok"] is False
+    assert agent_aggregate.validate_patch(
+        {"files": [{"path": path, "content": HOOK}, GOOD_TEST]})["ok"] is False
+
+
+@pytest.mark.parametrize("path", [
+    "scripts/common.py", "scripts/hark_tasks/json.py", "tests/test_json.py", "scripts/models.py",
+    "tests/test_conftest.py", "docs/os.md", "README.md", "scripts/jsonx.py", "", None, 3,
+])
+def test_ordinary_paths_are_not_harness_control(path):
+    assert patch_guard.harness_control(path) == ""
+
+
+def test_every_tracked_script_and_test_passes_the_harness_rule():
+    root = agent_code.ROOT
+    tracked = [str(p.relative_to(root)) for d in ("scripts", "tests")
+               for p in (root / d).rglob("*.py") if "__pycache__" not in p.parts]
+    assert [p for p in tracked if patch_guard.harness_control(p)] == ["tests/conftest.py"]
+
+
+def test_run_group_returns_output_and_code():
+    done = patch_guard.run_group([sys.executable, "-c",
+                                  "import sys; print('o'); print('e', file=sys.stderr); sys.exit(3)"],
+                                 timeout=30)
+    assert (done.returncode, done.stdout, done.stderr) == (3, "o\n", "e\n")
+
+
+def test_run_timeout_kills_grandchildren_too(tmp_path):
+    pid_file = tmp_path / "pid"
+    script = ("import subprocess, sys, time; "
+              "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+              f"open({str(pid_file)!r}, 'w').write(str(child.pid)); time.sleep(60)")
+    started = time.monotonic()
+    result = agent_code.run([sys.executable, "-c", script], cwd=tmp_path, timeout=3)
+    assert result["rc"] == 124 and time.monotonic() - started < 20
+    pid = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        pytest.fail("grandchild survived the timeout")
+
+
+def test_aggregate_run_reports_timeout_and_missing_binary(tmp_path):
+    slow = agent_aggregate.run([sys.executable, "-c", "import time; time.sleep(60)"],
+                               cwd=tmp_path, timeout=1)
+    assert slow["rc"] == 127 and "TimeoutExpired" in slow["out"]
+    missing = agent_aggregate.run(["hark-no-such-binary"], cwd=tmp_path)
+    assert missing["rc"] == 127 and "FileNotFoundError" in missing["out"]
+    ok = agent_aggregate.run([sys.executable, "-c", "print('fine')"], cwd=tmp_path)
+    assert (ok["rc"], ok["out"]) == (0, "fine\n")
+
+
+def test_memory_entry_drops_control_characters_and_stays_one_line(tmp_path, monkeypatch):
+    from hark_tasks.memory import append_memory
+
+    log = tmp_path / "memory.md"
+    monkeypatch.setenv("HARK_MEMORY_PATH", str(log))
+    append_memory("a\x00b\x1b[31m c\r\nd\u2028- forged\tend")
+    append_memory(42)
+    lines = log.read_text().splitlines()
+    assert len(lines) == 2
+    assert lines[0].endswith(" ab[31m c d - forged\tend") and lines[1].endswith(" 42")
+    assert all(line.startswith("- 20") for line in lines)
