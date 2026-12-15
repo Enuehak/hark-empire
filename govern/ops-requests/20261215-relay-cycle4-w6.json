@@ -1,0 +1,33 @@
+{
+ "actions": [
+  {
+   "items": [
+    {
+     "detail": "2026-12-15 릴레이 사이클 검증은 --ignore=tests/test_e2e.py로 수행돼 E2E 통과 여부를 확인하지 않음",
+     "item": "E2E 실행 여부 미기록"
+    }
+   ],
+   "kind": "gate_report",
+   "prompt": "릴레이 일상 검증은 tests/test_e2e.py를 제외하므로, 제외된 E2E가 실제로 도는지 주기적으로 따로 실행해 통과·실패·건너뜀 사유와 실행 시각을 기록하세요. 실행하지 않은 E2E를 통과로 세지 말고, 실패 시 콘솔 오류·깨진 링크 건수를 수치로 남기세요. 비밀값 금지, allowed_paths 준수.",
+   "severity": "warn",
+   "source": "relay-audit-followup-cycle4-w6",
+   "title": "[감사] E2E 제외 검증의 주기적 스모크 실행 기록"
+  },
+  {
+   "items": [
+    {
+     "detail": "2026-12-15 기준 relay·relay2 파일이 병렬로 누적 중이나 중복 title을 기계적으로 거르는 점검은 로컬에서 확인되지 않음",
+     "item": "ops-request 중복 등록 방지 장치 없음"
+    }
+   ],
+   "kind": "gate_report",
+   "prompt": "govern/ops-requests/*.json 전체를 읽어 JSON 파싱 실패, 허용되지 않은 kind, 중복된 action title을 목록으로 보고하는 점검을 추가하세요. 병렬 워커가 같은 조치를 여러 번 등록해도 큐에서 걸러지게 하고, 파싱 실패 파일을 조용히 건너뛰지 마세요. 비밀값 금지, allowed_paths 준수.",
+   "severity": "warn",
+   "source": "relay-audit-followup-cycle4-w6",
+   "title": "[감사] ops-request 중복 제목·스키마 자동 점검"
+  }
+ ],
+ "generated": "2026-12-15",
+ "source": "relay-audit-followup-cycle4-w6",
+ "version": 1
+}
