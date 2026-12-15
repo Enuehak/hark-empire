@@ -211,3 +211,83 @@ def test_retry_after_600_seconds_parsed_and_not_retried():
     assert result is limited
     assert send.call_count == 1
     assert delays == []
+
+
+# --- relay w15 T8: additional boundaries (fractional cap, exact expiry, empty cost) ---
+
+def test_retry_after_whitespace_and_numeric_types():
+    assert retry_after_seconds(" 2.5 ") == 2.5
+    assert retry_after_seconds(3) == 3.0
+    # Numeric zero is falsy and ignored, unlike the header string "0".
+    assert retry_after_seconds(0) is None
+    assert retry_after_seconds("0") == 0.0
+
+
+def test_retry_after_fractional_cap_boundary():
+    for value, retried in (("59.5", True), ("60.0001", False)):
+        now = [0]
+        delays = []
+
+        def fake_sleep(delay):
+            delays.append(delay)
+            now[0] += delay
+
+        budget = TokenBudget(1000, clock=lambda: now[0], sleep=fake_sleep)
+        limited = SimpleNamespace(
+            status_code=429, headers={"Retry-After": value}, close=Mock()
+        )
+        ok = SimpleNamespace(status_code=200, headers={}, close=Mock())
+        send = Mock(side_effect=[limited, ok])
+        result = post_with_budget(
+            send, budget, 100, sleep=fake_sleep, jitter=lambda *_: 0
+        )
+        if retried:
+            assert result is ok
+            assert delays == [59.5]
+            limited.close.assert_called_once()
+        else:
+            assert result is limited
+            assert send.call_count == 1
+            assert delays == []
+            limited.close.assert_not_called()
+
+
+def test_budget_minimum_limit_and_exact_expiry():
+    try:
+        TokenBudget(0.5)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("limit below 1 must be rejected")
+    now = [0]
+    delays = []
+    budget = TokenBudget(
+        1, clock=lambda: now[0], sleep=lambda delay: delays.append(delay)
+    )
+    budget.charge(1)
+    now[0] = 60  # charge expires exactly at t=60
+    budget.wait_for_capacity(1)
+    assert delays == []
+    assert budget.used == 0
+
+
+def test_request_cost_empty_messages_and_empty_content():
+    # MAX_COMPLETION_TOKENS (512) + framing (32), plus 16 per message.
+    assert request_cost([]) == 544
+    assert request_cost([{"content": ""}]) == 560
+
+
+def test_non_429_error_status_not_retried_but_charged():
+    now = [0]
+    delays = []
+    budget = TokenBudget(
+        1000, clock=lambda: now[0], sleep=lambda delay: delays.append(delay)
+    )
+    unavailable = SimpleNamespace(status_code=503, headers={}, close=Mock())
+    send = Mock(return_value=unavailable)
+    result = post_with_budget(send, budget, 250, sleep=lambda delay: None)
+    assert result is unavailable
+    send.assert_called_once()
+    assert delays == []
+    assert budget.used == 250
+    unavailable.close.assert_not_called()

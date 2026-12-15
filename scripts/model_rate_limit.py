@@ -93,3 +93,17 @@ def post_with_budget(send, budget, tokens, *, sleep=time.sleep, jitter=random.un
             return response
         response.close()
         sleep(delay)
+
+
+def budget_headroom(limit, used):
+    """Tokens still chargeable in the current window; never negative.
+
+    Pure helper for callers deciding whether a request fits before
+    waiting: validates both inputs like charges, so bools/NaN/negatives
+    raise ValueError instead of silently reporting spare capacity.
+    """
+    limit = _checked_tokens(limit)
+    used = _checked_tokens(used)
+    if limit < 1:
+        raise ValueError("MODEL_TPM must be positive")
+    return max(0, limit - used)
