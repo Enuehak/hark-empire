@@ -220,6 +220,13 @@ def no_horizontal_overflow(overflow_px, tolerance_px=0):
     return overflow <= tolerance
 
 
+def score_percent(earned, possible):
+    """UI 점검 점수를 0~100 정수로 환산한다 (possible<=0이면 0)."""
+    if possible <= 0:
+        return 0
+    return max(0, min(100, round(100 * earned / possible)))
+
+
 def http(path, timeout=25):
     req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
     t0 = time.monotonic()
