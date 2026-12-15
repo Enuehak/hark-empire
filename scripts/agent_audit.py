@@ -57,22 +57,46 @@ SCHEMA = """\
  "strengths": ["<한 줄>"], "summary": "<두 문장 이내>"}"""
 
 
-def http_post(url, payload, headers, timeout=90):
-    data = json.dumps(payload).encode()
+RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+
+
+def _is_timeout(exc) -> bool:
+    """타임아웃은 재시도하지 않는다 — 90초를 세 번 기다리면 패널 한 자리가 4분을 먹는다."""
+    reason = getattr(exc, "reason", None)
+    return isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError) or "timed out" in str(exc)
+
+
+def http_post(url, payload, headers, timeout=90, attempts=3, pause=1.0):
+    """POST 한 번. 429·5xx·연결 오류 같은 일시 장애만 최대 attempts 회까지 짧게 쉬며 다시 시도한다.
+    4xx(요청 자체의 문제)와 타임아웃은 바로 돌려준다. 어떤 경우에도 예외로 끝나지 않는다."""
+    try:
+        data = json.dumps(payload).encode()
+    except (TypeError, ValueError) as e:
+        return {"ok": False, "status": 0, "body": "", "ms": 0,
+                "error": f"{type(e).__name__}: {str(e)[:120]}"}
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Content-Type": "application/json",
                                           "User-Agent": UA, **headers})
-    t0 = time.monotonic()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return {"ok": True, "status": r.status,
-                    "body": r.read(200000).decode("utf-8", "replace"),
-                    "ms": int((time.monotonic() - t0) * 1000)}
-    except urllib.error.HTTPError as e:
-        return {"ok": False, "status": e.code, "body": "", "ms": 0, "error": f"HTTP {e.code}"}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "status": 0, "body": "", "ms": 0,
-                "error": f"{type(e).__name__}: {str(e)[:120]}"}
+    result = None
+    for attempt in range(max(1, attempts)):
+        if attempt:
+            time.sleep(pause * attempt)
+        t0 = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return {"ok": True, "status": r.status,
+                        "body": r.read(200000).decode("utf-8", "replace"),
+                        "ms": int((time.monotonic() - t0) * 1000)}
+        except urllib.error.HTTPError as e:
+            result = {"ok": False, "status": e.code, "body": "", "ms": 0, "error": f"HTTP {e.code}"}
+            if e.code not in RETRY_STATUS:
+                return result
+        except Exception as e:  # noqa: BLE001
+            result = {"ok": False, "status": 0, "body": "", "ms": 0,
+                      "error": f"{type(e).__name__}: {str(e)[:120]}"}
+            if _is_timeout(e):
+                return result
+    return result
 
 
 def ask(vendor, model, messages, max_tokens=900, temperature=0.1):
@@ -257,6 +281,18 @@ def route(deductions):
     return "ui_polish"
 
 
+def _write(path, text, append=False):
+    """감사 결과 파일 쓰기. 패널 호출(느리고 되돌릴 수 없는 일)이 끝난 뒤의 디스크 오류가
+    이미 모은 판정을 잃게 하지 않는다 — 경고만 남기고 계속한다."""
+    try:
+        with open(path, "a" if append else "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return True
+    except (OSError, ValueError) as exc:
+        print(f"[warn] {path} not written: {type(exc).__name__}: {exc}")
+        return False
+
+
 def run_audit(ui, probe, max_models=6):
     facts = facts_from(ui or {}, probe or {})
     question = prompt_for(facts)
@@ -338,7 +374,7 @@ def run_audit(ui, probe, max_models=6):
         "actions": actions,
         "facts": facts,
     }
-    (OUT / "audit-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    _write(OUT / "audit-report.json", json.dumps(report, ensure_ascii=False, indent=1))
     lines = ["### 블라인드 이종 AI 감사", "",
              (f"- 패널 {len(verdicts)}/{len(calls)} 응답 · 중앙값 **{median}/100** "
              f"(최저 {report['min']} / 최고 {report['max']})"),
@@ -347,11 +383,10 @@ def run_audit(ui, probe, max_models=6):
         lines += ["", "| 감점 | 근거 | 수정안 | 표 |", "|---|---|---|---|"]
         for d in deductions[:8]:
             lines.append(f"| {d['item'][:40]} | {d['why'][:60]} | {d['fix'][:40]} | {d['votes']}/{len(verdicts)} |")
-    (OUT / "audit-result.md").write_text("\n".join(lines) + "\n")
+    _write(OUT / "audit-result.md", "\n".join(lines) + "\n")
     step = os.environ.get("GITHUB_STEP_SUMMARY")
     if step:
-        with open(step, "a") as f:
-            f.write("\n".join(lines) + "\n")
+        _write(step, "\n".join(lines) + "\n", append=True)
     print("\n".join(lines))
     return report
 
