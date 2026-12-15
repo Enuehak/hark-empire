@@ -185,6 +185,20 @@ def missing_screenshot_names(existing, labels, tags):
     return sorted(want - have)
 
 
+def contrast_meets_aa(ratio, minimum=4.6):
+    """True when a measured text-contrast ratio meets the AA floor (default 4.6:1).
+
+    Pure helper: a missing or non-numeric measurement never passes, so an
+    unmeasured caption cannot silently count as readable.
+    """
+    if isinstance(ratio, bool) or ratio is None:
+        return False
+    try:
+        return float(ratio) >= float(minimum)
+    except (TypeError, ValueError):
+        return False
+
+
 def http(path, timeout=25):
     req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
     t0 = time.monotonic()

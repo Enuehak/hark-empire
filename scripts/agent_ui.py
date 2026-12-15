@@ -199,6 +199,27 @@ def contrast_meets_aa(ratio, minimum=4.6):
         return False
 
 
+def no_horizontal_overflow(overflow_px, tolerance_px=0):
+    """True when measured horizontal overflow is within tolerance (pure helper).
+
+    Non-numeric or negative measurements/tolerances are not a pass: a broken
+    measurement must not be reported as a clean layout. Booleans are rejected
+    even though bool is an int subclass.
+    """
+    if isinstance(overflow_px, (bool, str, bytes)) or isinstance(tolerance_px, (bool, str, bytes)):
+        return False
+    try:
+        overflow = float(overflow_px)
+        tolerance = float(tolerance_px)
+    except (TypeError, ValueError):
+        return False
+    if overflow - overflow != 0 or tolerance - tolerance != 0:  # NaN/inf never passes
+        return False
+    if overflow < 0 or tolerance < 0:
+        return False
+    return overflow <= tolerance
+
+
 def http(path, timeout=25):
     req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
     t0 = time.monotonic()
