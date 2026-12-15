@@ -97,3 +97,11 @@ PUBLISH=false python scripts/agent_aggregate.py     # 보고서만 (PR·큐 없�
 - [ ] 비밀값·토큰·비밀번호가 패치에 없음 (이름만 언급)
 - [ ] 새 경계 동작에는 테스트가 같이 있음
 - [ ] `pending` 업로드를 완료라고 말하지 않음 — 검증·PR 확인 후에만 완료
+
+## 로컬 검증 순서 (보강, relay-1757)
+
+1. 최신 `main`에서 작업 브랜치를 만듭니다.
+2. 수정 허용 경로(`allowed_paths`) 안에서만 Add-Only로 고칩니다.
+3. `PYTHONPATH=scripts python3 -m pytest tests -q --ignore=tests/test_e2e.py` 로 전체 테스트를 돌립니다.
+4. `ruff check --isolated --select E9,F63,F7,F82 scripts tests` 로 문법·미정의 이름을 검사합니다.
+5. 통과한 뒤에만 패치를 제출하고, 제출이 pending이면 착지 완료라고 말하지 않습니다.
