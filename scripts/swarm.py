@@ -1241,6 +1241,26 @@ def ok_shard_names(shards: list) -> list:
     return sorted(names)
 
 
+def shards_with_error_findings(shards: list) -> list:
+    """오류(error) 발견이 1건 이상 있는 샤드 이름 목록(중복 제거, 입력 순서 유지).
+
+    비 dict 레코드·비 list findings·이름 없는 레코드는 건너뛴다. 예외 없음.
+    """
+    names: list = []
+    for rec in shards or []:
+        if not isinstance(rec, dict):
+            continue
+        name = rec.get("shard")
+        findings = rec.get("findings")
+        if not isinstance(name, str) or not name or name in names:
+            continue
+        if not isinstance(findings, list):
+            continue
+        if any(isinstance(f, dict) and f.get("severity") == "error" for f in findings):
+            names.append(name)
+    return names
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
