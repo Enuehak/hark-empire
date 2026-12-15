@@ -83,3 +83,17 @@ GITHUB_OUTPUT=/dev/stdout python scripts/swarm.py plan --lanes ""
 - `failure_causes`: 실패 샤드 원인 집계. `other`가 많으면 샤드 error 문구를 구체적으로 적는다.
 - 오류/경고 목록은 findings 기준이다. 측정은 됐지만 값이 나쁜 경우 여기에 남는다.
 - 개선 큐로 보낸 항목은 `govern/ops-requests/` PR로 이어진다. 비밀값 관련 findings는 자동 큐에 넣지 않는다.
+
+## 샤드 종류
+
+| 종류 | 재는 것 |
+|---|---|
+| ui | 페이지 방문·스크린샷·콘솔 오류 |
+| contrast | 텍스트 대비 (AA 4.5:1) |
+| touch | 44px 미만 터치타깃 |
+| hscroll | 가로 넘침 |
+| ttfb / vitals | 응답 시간·웹 바이탈 |
+| ruff / pytest | 코드 품질 게이트 |
+| secrets | 비밀값 의심 패턴 (값은 마스킹) |
+| intel | 공개 트렌드 수집 |
+| probe | 엔드포인트 응답 확인 |
