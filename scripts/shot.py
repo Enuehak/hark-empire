@@ -1,12 +1,42 @@
 import sys
-from playwright.sync_api import sync_playwright
-url, base = sys.argv[1], sys.argv[2]
-with sync_playwright() as p:
-    b = p.chromium.launch()
-    for name, vp in [("desktop", {"width": 1366, "height": 900}), ("mobile", {"width": 390, "height": 844})]:
-        c = b.new_context(viewport=vp, ignore_https_errors=True); pg = c.new_page()
-        pg.goto(url, wait_until="networkidle", timeout=45000); pg.screenshot(path=f"{base}_{name}.png", full_page=True); c.close()
-    b.close()
+
+VIEWPORTS = (
+    ("desktop", {"width": 1366, "height": 900}),
+    ("mobile", {"width": 390, "height": 844}),
+)
+
+
+def shot_plan(base):
+    """Return the screenshot plan for *base* without touching a browser.
+
+    Each entry is ``(name, viewport, path)`` where ``path`` follows the
+    historical ``{base}_{name}.png`` naming. Viewport dicts are copies, so
+    callers may mutate them without affecting later plans.
+    """
+    return [
+        (name, dict(viewport), f"{base}_{name}.png")
+        for name, viewport in VIEWPORTS
+    ]
+
+
+def main(argv=None):
+    from playwright.sync_api import sync_playwright
+
+    argv = sys.argv if argv is None else argv
+    url, base = argv[1], argv[2]
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        for _name, vp, path in shot_plan(base):
+            c = b.new_context(viewport=vp, ignore_https_errors=True)
+            pg = c.new_page()
+            pg.goto(url, wait_until="networkidle", timeout=45000)
+            pg.screenshot(path=path, full_page=True)
+            c.close()
+        b.close()
+
+
+if __name__ == "__main__":
+    main()
 
 
 def shot_filename(base, name, viewport=None):
