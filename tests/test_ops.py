@@ -510,3 +510,78 @@ def test_http_health_summary_unknown_and_malformed_input_not_hidden():
     assert summary["status"] == "unknown" and summary["slowest"] is None
     # up 이 n 을 넘으면 n 으로 잘라 100% 초과를 막는다
     assert ops.http_health_summary([{"up": 9, "n": 5}])["availability_pct"] == 100.0
+
+
+# ───────────────── 기존 함수 경계 (w14) ─────────────────
+def test_guarded_passes_through_result_including_falsy_values():
+    seen = []
+    sentinel = {"up": 1}
+    assert ops.guarded(lambda t: seen.append(t) or sentinel, "https://x.test") is sentinel
+    assert seen == ["https://x.test"]
+    # falsy 결과(0/빈 dict)도 실패로 바꾸지 않고 그대로 돌려준다
+    assert ops.guarded(lambda t: 0, "x") == 0
+    assert ops.guarded(lambda t: {}, "x") == {}
+
+
+def test_guarded_exception_becomes_crashed_row_with_truncated_error():
+    def boom(_t):
+        raise ValueError("x" * 1000)
+
+    got = ops.guarded(boom, "https://down.test")
+    assert got["target"] == got["url"] == "https://down.test"
+    assert got["crashed"] is True
+    assert got["up"] == 0 and got["n"] == 0 and got["codes"] == []
+    assert got["error"].startswith("ValueError: ")
+    assert len(got["error"]) == 300  # 긴 예외 메시지는 300자에서 잘린다
+
+
+def test_sh_forwards_args_and_keeps_only_log_tail(tmp_path, monkeypatch):
+    calls = []
+    out = "a" * 10 + "b" * 200_000
+
+    def fake_run_command(cmd, cwd=None, timeout=None):
+        calls.append((cmd, cwd, timeout))
+        return 7, out
+
+    ticks = iter([100.0, 102.9])
+    monkeypatch.setattr(ops, "run_command", fake_run_command)
+    monkeypatch.setattr(ops, "LOGS", tmp_path)
+    monkeypatch.setattr(ops, "time", SimpleNamespace(time=lambda: next(ticks)))
+    rc, secs, got = ops.sh("some cmd", cwd="/work", log="run.log", timeout=42)
+    assert (rc, secs, got) == (7, 2, out)  # 경과 초는 내림한 정수
+    assert calls == [("some cmd", "/work", 42)]
+    log_text = (tmp_path / "run.log").read_text()
+    assert len(log_text) == 200_000 and set(log_text) == {"b"}  # 앞부분이 아닌 끝 200k만 남는다
+
+
+def test_http_check_zero_samples_never_calls_curl(monkeypatch):
+    monkeypatch.setattr(ops, "sh", lambda *a, **k: pytest.fail("n=0 이면 curl 을 부르지 않는다"))
+    monkeypatch.setattr(ops.time, "sleep", lambda _s: None)
+    assert ops.http_check("http://plain.test", n=0) == {
+        "url": "http://plain.test", "codes": [], "up": 0, "n": 0}
+
+
+def test_http_check_counts_only_2xx_3xx_and_marks_malformed_as_err(monkeypatch):
+    replies = iter([
+        (0, 0, "200 0.001 0.002 0.003 0.004 0.100"),
+        (0, 0, "301 0.001 0.002 0.003 0.010 0.300"),
+        (0, 0, "404 0.001 0.002 0.003 0.007 0.200"),  # 샘플에는 들어가지만 up 은 아니다
+        (1, 0, "200 0.001 0.002 0.003 0.004 0.050"),  # rc != 0 이면 코드가 있어도 ERR
+        (0, 0, "200 0.001 0.002"),  # 필드가 6개가 아니면 ERR
+    ])
+    monkeypatch.setattr(ops, "sh", lambda *a, **k: next(replies))
+    monkeypatch.setattr(ops.time, "sleep", lambda _s: None)
+    got = ops.http_check("http://plain.test", n=5)
+    assert got["codes"] == ["200", "301", "404", "ERR", "ERR"]
+    assert got["up"] == 2 and got["n"] == 5
+    assert got["total_ms_median"] == 200 and got["total_ms_max"] == 300
+    assert got["ttfb_ms_median"] == 7
+    assert "tls_days_left" not in got and "tls_error" not in got  # http 는 TLS 를 보지 않는다
+
+
+def test_parse_audits_ignore_text_after_json():
+    # raw_decode 라 JSON 뒤에 붙은 요약 문구가 있어도 앞 JSON 만 읽는다
+    assert ops.parse_pip_audit(PIP + "\nNo known vulnerabilities found") == {
+        "vulns": 2, "packages": 3, "parsed": True}
+    assert ops.parse_npm_audit(npm({"high": 1}) + "\nnpm notice done") == {
+        "counts": {"high": 1}, "parsed": True}
