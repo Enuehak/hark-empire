@@ -683,6 +683,18 @@ def slowest_records(records, limit=3):
     return rows[:limit]
 
 
+def dominant_failure_cause(records):
+    """Most frequent shard failure cause, or None when nothing failed.
+
+    Pure and total: ties resolve in timeout/network/selector/other order
+    (the insertion order of ``failure_cause_counts``), and malformed or
+    empty input yields None instead of raising.
+    """
+    counts = failure_cause_counts(records)
+    cause, top = max(counts.items(), key=lambda item: item[1])
+    return cause if top else None
+
+
 def capped_lines(items, cap=8):
     """First ``cap`` items as markdown bullets, noting how many were cut."""
     items = list(items or [])
