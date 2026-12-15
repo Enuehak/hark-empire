@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Auto agent · aggregate report, PR gate and jake-agent handoff.
 
 Runs after the four parallel jobs and is the only place that changes anything outside
@@ -27,7 +26,8 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("REPO_ROOT") or Path(__file__).resolve().parents[1]).resolve()
 sys.path.insert(0, str(ROOT / "scripts"))
-import patch_guard  # noqa: E402 - scripts/ is on the path above (경로 규칙 공유)
+import patch_guard
+
 OUT = Path(os.environ.get("OUT_DIR", "out"))
 OUT.mkdir(parents=True, exist_ok=True)
 ART = Path(os.environ.get("ARTIFACTS_DIR", "artifacts"))
@@ -87,13 +87,13 @@ def find_in(artifact, name):
     return hits[0] if hits else None
 
 
-def run(cmd, cwd=ROOT, timeout=600, env=None):
+def run(cmd, cwd=ROOT, timeout=600, env=None, isolated=False):
     t0 = time.monotonic()
     base = {**os.environ, "PYTHONPATH": os.pathsep.join(
         ["scripts", os.environ.get("PYTHONPATH", "")]).strip(os.pathsep)}
     try:
-        p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, capture_output=True,
-                           text=True, timeout=timeout, env={**base, **(env or {})})
+        p = subprocess.run(cmd, shell=isinstance(cmd, str), cwd=cwd, check=False, capture_output=True,
+                           text=True, timeout=timeout, env=env if isolated else {**base, **(env or {})})
         return {"rc": p.returncode, "out": (p.stdout + p.stderr)[-4000:],
                 "ms": int((time.monotonic() - t0) * 1000)}
     except Exception as e:  # noqa: BLE001
@@ -138,14 +138,15 @@ SECRET_PATTERNS = (
 )
 
 
-def syntax_check(*dirs):
+def syntax_check(*dirs, root=None):
+    root = root or ROOT
     bad = []
     for d in dirs:
-        for path in sorted((ROOT / d).rglob("*.py")):
+        for path in sorted((root / d).rglob("*.py")):
             try:
                 compile(path.read_text(errors="replace"), str(path), "exec")
             except SyntaxError as e:
-                bad.append(f"{path.relative_to(ROOT)}:{e.lineno}: {e.msg}")
+                bad.append(f"{path.relative_to(root)}:{e.lineno}: {e.msg}")
     return {"cmd": "syntax", "rc": 1 if bad else 0,
             "out": "\n".join(bad) or "all modules parse", "ms": 0}
 
@@ -165,9 +166,9 @@ def restore_worktree(paths):
     """되돌린 경로 목록. 추적되지 않는 새 파일은 지우고, 새로 생긴 빈 폴더도 걷어낸다."""
     restored, leftover = [], []
     for path in paths:
-        subprocess.run(["git", "checkout", "--", path], cwd=ROOT, capture_output=True)
+        subprocess.run(["git", "checkout", "--", path], cwd=ROOT, check=False, capture_output=True)
         tracked = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=ROOT,
-                                 capture_output=True)
+                                 check=False, capture_output=True)
         if tracked.returncode != 0:
             target = patch_guard.resolve_within(ROOT, path)
             try:
@@ -204,7 +205,7 @@ def suite_command() -> list:
     return list(SUITE)
 
 
-def validate_patch(patch):
+def validate_patch(patch, *, publishing=False, code_report=None):
     """재검증: 경로·크기·비밀값 → 컴파일 → 전체 테스트 모음 → 변경 파일 lint.
 
     코드 에이전트의 1차 게이트를 믿지 않는다. 여기서는 전체 테스트 모음(tests/, e2e 제외)을
@@ -225,37 +226,18 @@ def validate_patch(patch):
         return {"ok": False, "reason": "rejected before running: " + "; ".join(problems)[:600],
                 "problems": problems, "files": [], "results": []}
 
-    ruff = ruff_cmd()
-    written = []
-    for f in accepted:
-        target = patch_guard.resolve_within(ROOT, f["path"])
-        if target is None:  # 정규화 후에도 저장소 밖 — 있을 수 없지만 확인한다
-            return {"ok": False, "reason": f"{f['path']} escapes the repository",
-                    "problems": [f["path"]], "files": [], "results": []}
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f["content"])
-        written.append(f["path"])
-
-    results = [
-        {"name": "syntax", **syntax_check("scripts", "tests")},
-        {"name": "pytest", **run(suite_command(), timeout=900)},
-    ]
-    if results[-1]["rc"] in (4, 5):  # 수집된 테스트가 없으면 알려진 단위 파일로 대체
-        results[-1] = {"name": "pytest", **run([
-            sys.executable, "-m", "pytest", "-q", "tests/test_model_rate_limit.py",
-            "-p", "no:cacheprovider"])}
-    if ruff and written:
-        results.append({"name": "ruff_fatal_changed",
-                        **run([*ruff, "check", *written, "--output-format", "concise",
-                               "--select", "E9,F63,F7,F82"])})
-    # 패치가 추가·수정한 테스트만 따로 — 실패 메시지를 좁게 영해야 고칠 때 쓸모가 있다
-    changed_tests = [p for p in written
-                     if p.startswith("tests/") and p.endswith(".py") and "conftest" not in p]
-    if changed_tests:
-        results.append({"name": "patch_tests", **run([
-            sys.executable, "-m", "pytest", "-q", *changed_tests, "-p", "no:cacheprovider"])})
-
-    cleanup = restore_worktree(written)
+    problems = patch_guard.edit_problems(ROOT, accepted, require_tests=publishing)
+    if publishing and (not isinstance(patch.get("summary"), str) or not patch["summary"].strip()):
+        problems.append("missing patch summary")
+    if publishing and not approved_patch(code_report or {}, patch):
+        problems.append("missing or mismatched code-agent approval")
+    if problems:
+        return {"ok": False, "reason": "; ".join(problems)[:600], "problems": problems,
+                "files": [], "results": []}
+    written = [entry["path"] for entry in accepted]
+    results = patch_guard.verify(ROOT, accepted, run=run, syntax_check=syntax_check,
+                                 ruff=ruff_cmd(), suite=suite_command(), suite_name="pytest")
+    cleanup = {"restored": written, "leftover": []}
     failed = [f"{r['name']} (rc={r['rc']})" for r in results if r["rc"] != 0]
     ok = not failed
     return {"ok": ok,
@@ -306,8 +288,8 @@ def open_ops_pr(audit):
         run(cmd)
     add = run(["git", "add", "--", rel, str(doc.relative_to(ROOT))])
     commit = run(["git", "commit", "-m",
-                  f"audit: blind panel {audit.get('median')}/100 with "
-                  f"{len(audit.get('deductions') or [])} deductions"])
+                  (f"audit: blind panel {audit.get('median')}/100 with "
+                  f"{len(audit.get('deductions') or [])} deductions")])
     push = run(["git", "push", "-u", "origin", branch])
     if add["rc"] != 0 or commit["rc"] != 0 or push["rc"] != 0:
         return {"ok": False, "branch": branch, "error": "commit/push failed",
@@ -316,8 +298,8 @@ def open_ops_pr(audit):
             f"- 중앙값 **{audit.get('median')}/100** · 패널 {audit.get('panel_ok')}종 (블라인드)",
             "- 요청: `" + rel + "`", "", "### 감점", ""] + \
            [f"- **{d['item']}** — {d['why']} → {d['fix']}" for d in (audit.get("deductions") or [])[:8]] + \
-           ["", "_jake-agent의 `governor_sync`가 이 PR을 읽어 matilda 100점 확인 뒤 "
-                "task_runner 개선 큐에 넣습니다._"]
+           ["", ("_jake-agent의 `governor_sync`가 이 PR을 읽어 matilda 100점 확인 뒤 "
+                "task_runner 개선 큐에 넣습니다._")]
     (OUT / "ops-pr-body.md").write_text("\n".join(body) + "\n")
     pr_cmd = ["gh", "pr", "create", "--base", "main", "--head", branch,
               "--title", f"audit: 이종 AI 감사 {audit.get('median')}/100 — 감점 정리 요청",
@@ -352,6 +334,12 @@ def safe_files(patch) -> list:
     return out
 
 
+def approved_patch(code, patch):
+    report = code.get("patch")
+    return (code.get("patch_ready") is True and isinstance(report, dict)
+            and report.get("sha256") == patch_guard.patch_digest(patch))
+
+
 def open_pr(patch, ui_issues):
     files = safe_files(patch)
     if not files:
@@ -363,12 +351,16 @@ def open_pr(patch, ui_issues):
     if open_prs["rc"] == 0 and any(l.startswith(BRANCH_PREFIX)
                                    for l in open_prs["out"].split()):
         return {"ok": False, "skipped": "an agent pull request is already open"}
+    if len(files) != len(patch["files"]) or patch_guard.edit_problems(ROOT, files, require_tests=True):
+        return {"ok": False, "error": "patch changed or would overwrite existing work"}
     labelled = ensure_label().get("rc") == 0
     steps = []
     for cmd in (["git", "config", "user.name", "hark-auto-agent"],
                 ["git", "config", "user.email", "auto-agent@users.noreply.github.com"],
                 ["git", "checkout", "-b", branch]):
         steps.append({"cmd": " ".join(cmd), **run(cmd)})
+        if steps[-1]["rc"]:
+            return {"ok": False, "error": "branch setup failed", "steps": steps}
     for f in files:
         target = patch_guard.resolve_within(ROOT, f["path"])
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -385,8 +377,12 @@ def open_pr(patch, ui_issues):
                 f"검증을 통과한 패치만 `{LABEL}` 라벨로 이 PR에 옵니다._")
     (OUT / "pr-body.md").write_text("\n".join(body))
     add = run(["git", "add", "--"] + [f["path"] for f in files])
+    if add["rc"]:
+        return {"ok": False, "error": "staging failed", "steps": steps + [add]}
     commit = run(["git", "commit", "-m",
                   f"auto-agent: {patch.get('summary', 'automated improvement')[:60]}"])
+    if commit["rc"]:
+        return {"ok": False, "error": "commit failed", "steps": steps + [add, commit]}
     push = run(["git", "push", "-u", "origin", branch])
     if push["rc"] != 0:
         return {"ok": False, "branch": branch, "steps": steps + [add, commit, push],
@@ -424,7 +420,7 @@ def main():
         audit = {"kind": "blind-audit", "skipped": "incomplete measurement set (probe or ui missing)"}
     elif AUDIT:
         try:
-            import agent_audit  # noqa: PLC0415
+            import agent_audit
             audit = as_dict(agent_audit.run_audit(ui, probe))
         except Exception as e:  # noqa: BLE001 - the audit never breaks the run
             audit = {"kind": "blind-audit", "error": f"{type(e).__name__}: {str(e)[:200]}"}
@@ -493,7 +489,7 @@ def main():
     elif not patch.get("files"):
         report["publish"] = {"ok": False, "skipped": "no validated patch this run"}
     else:
-        check = validate_patch(patch)
+        check = validate_patch(patch, publishing=True, code_report=code)
         report["publish"] = {"validation": check}
         if check["ok"]:
             report["publish"].update(open_pr(patch, ui_issues))
@@ -551,31 +547,31 @@ def main():
              "| 축 | 결과 |", "|---|---|",
              f"| 데스크톱 UI (1440x900) | {fmt_ui(ui_scores.get('desktop'))} |",
              f"| 모바일 UI (390x844) | {fmt_ui(ui_scores.get('mobile'))} |",
-             f"| 엔드포인트·모델 | {probe_up} up · 중앙 "
-             f"{(probe.get('latency_ms') or {}).get('median', 'n/a')}ms |",
+             (f"| 엔드포인트·모델 | {probe_up} up · 중앙 "
+             f"{(probe.get('latency_ms') or {}).get('median', 'n/a')}ms |"),
              f"| 정적 검사 | {len(static_findings)}건 발견 / 작업 {report['code']['work_items']}건 |",
-             f"| AI 패널 | {len(report['code']['panel_calls'])}콜 · "
-             f"패치 {'준비됨' if report['code']['patch_ready'] else '없음'} |",
-             f"| PR | {mark((report['publish'] or {}).get('ok'))} "
-             f"{(report['publish'] or {}).get('url') or (report['publish'] or {}).get('skipped') or 'fail'} |",
-             f"| Matilda 게이트 | {mark((report['matilda'] or {}).get('passed'))} "
-             f"{(report['matilda'] or {}).get('score', 'skipped')} |",
-             f"| jake-agent 큐 | {mark((report['jake_queue'] or {}).get('ok'))} "
-             f"{(report['jake_queue'] or {}).get('id') or (report['jake_queue'] or {}).get('skipped') or ''} |",
-             f"| 이종 AI 감사 | {report.get('audit', {}).get('median') if not report.get('audit', {}).get('error') else 'n/a'}/100 "
-             f"({report.get('audit', {}).get('panel_ok') or 0}종) |",
-             f"| 감사→큐 PR | {mark((report.get('audit_publish') or {}).get('ok'))} "
-             f"{(report.get('audit_publish') or {}).get('url') or (report.get('audit_publish') or {}).get('skipped') or '-'} |",
+             (f"| AI 패널 | {len(report['code']['panel_calls'])}콜 · "
+             f"패치 {'준비됨' if report['code']['patch_ready'] else '없음'} |"),
+             (f"| PR | {mark((report['publish'] or {}).get('ok'))} "
+             f"{(report['publish'] or {}).get('url') or (report['publish'] or {}).get('skipped') or 'fail'} |"),
+             (f"| Matilda 게이트 | {mark((report['matilda'] or {}).get('passed'))} "
+             f"{(report['matilda'] or {}).get('score', 'skipped')} |"),
+             (f"| jake-agent 큐 | {mark((report['jake_queue'] or {}).get('ok'))} "
+             f"{(report['jake_queue'] or {}).get('id') or (report['jake_queue'] or {}).get('skipped') or ''} |"),
+             (f"| 이종 AI 감사 | {report.get('audit', {}).get('median') if not report.get('audit', {}).get('error') else 'n/a'}/100 "
+             f"({report.get('audit', {}).get('panel_ok') or 0}종) |"),
+             (f"| 감사→큐 PR | {mark((report.get('audit_publish') or {}).get('ok'))} "
+             f"{(report.get('audit_publish') or {}).get('url') or (report.get('audit_publish') or {}).get('skipped') or '-'} |"),
              "", "### 자율통치 진단 (5개 표면)", "", "| 표면 | 상태 | 지연 |", "|---|---|---|"]
     for s in governor["surfaces"]:
         lines.append(f"| `{s['name']}` | {mark(s['ok'])} {s['status']} | {s['ms']}ms |")
     lines.append(f"\n- 판정: **{governor['verdict']}** · 서버 수거 라벨: `{LABEL}`")
     reg = report.get("regression") or {}
     lines += ["", "### 회귀 평가셋", "",
-              f"- 도구 실행: {'✅' if reg.get('tool_execution') else '❌'} · "
+              (f"- 도구 실행: {'✅' if reg.get('tool_execution') else '❌'} · "
               f"기억 회수: {'✅' if reg.get('memory_recall') else '❌'} · "
               f"슬롯 도구: {'✅' if reg.get('slot_tools') else '❌'} · "
-              f"지연 중앙 {reg.get('latency_median_ms')}ms / 최대 {reg.get('latency_max_ms')}ms"]
+              f"지연 중앙 {reg.get('latency_median_ms')}ms / 최대 {reg.get('latency_max_ms')}ms")]
     if reg.get("over_budget"):
         lines.append("- 예산 초과: " + ", ".join(reg["over_budget"]))
     audit_r = report.get("audit") or {}
@@ -583,7 +579,7 @@ def main():
         lines += ["", f"_이종 AI 감사 생략: {audit_r['error'][:120]}_"]
     elif audit_r.get("deductions"):
         lines += ["", "### 이종 AI 감사 감점", ""] + [
-            f"- {d['item']} ({d['votes'] if 'votes' in d else '?'}) — {d['fix']}" 
+            f"- {d['item']} ({d.get('votes', '?')}) — {d['fix']}"
             for d in audit_r["deductions"][:6]]
     if ui_issues:
         lines += ["", "## 라이브 UI 이슈", ""] + capped_lines(ui_issues, cap=12)
@@ -591,8 +587,8 @@ def main():
         lines += ["", "## 저장소 코드 이슈", ""] + capped_lines([i[:300] for i in static_findings], cap=8)
     if report["probe"].get("down"):
         lines += ["", "## 닿지 않은 엔드포인트", ""] + [f"- {d}" for d in report["probe"]["down"][:12]]
-    lines += ["", f"_총 소요 {time.monotonic() - t0:.0f}s (aggregate). 상세 JSON: artifact "
-                  "`final-report`._"]
+    lines += ["", (f"_총 소요 {time.monotonic() - t0:.0f}s (aggregate). 상세 JSON: artifact "
+                  "`final-report`._")]
     md = "\n".join(lines) + "\n"
     (OUT / "final-report.md").write_text(md)
     step = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -660,5 +656,70 @@ def dominant_failure_cause(records):
     return (cause, count, count / total)
 
 
+def finding_severity_tally(records):
+    """Tally finding severities across shard records.
+
+    Pure and total: non-dict records/findings and non-list ``findings``
+    are skipped; a missing or unknown severity counts as ``warn``,
+    mirroring ``swarm.finding`` coercion. Never raises on malformed
+    input, so a bad shard record cannot kill the aggregate report.
+    """
+    tally = {"error": 0, "warn": 0, "info": 0, "total": 0}
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        findings = rec.get("findings")
+        if not isinstance(findings, list):
+            continue
+        for item in findings:
+            if not isinstance(item, dict):
+                continue
+            severity = item.get("severity")
+            if severity not in ("error", "warn", "info"):
+                severity = "warn"
+            tally[severity] += 1
+            tally["total"] += 1
+    return tally
+
+
 if __name__ == "__main__":
     main()
+
+
+def surface_status_counts(records):
+    """Count governed-surface probe rows by status.
+
+    Pure and total: non-dict rows are skipped; ``ok is True`` counts as
+    ``ok``, ``ok is False`` as ``down``, and anything else (missing or
+    non-bool ``ok``) as ``unknown`` so a malformed probe row is visible
+    instead of silently counted as healthy or down. Never raises.
+    """
+    counts = {"ok": 0, "down": 0, "unknown": 0, "total": 0}
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        counts["total"] += 1
+        if rec.get("ok") is True:
+            counts["ok"] += 1
+        elif rec.get("ok") is False:
+            counts["down"] += 1
+        else:
+            counts["unknown"] += 1
+    return counts
+
+
+def failure_cause_summary(records):
+    """Non-zero failure causes as ``[(cause, count, share), ...]``.
+
+    Pure and total: malformed records are handled by
+    ``failure_cause_counts``; returns ``[]`` when there are no failures.
+    Sorted by count descending, ties keep the counts order (timeout,
+    network, selector, other); each ``share`` is count/total in (0, 1],
+    so the report can list every cause without recomputing shares.
+    """
+    counts = failure_cause_counts(records)
+    total = sum(counts.values())
+    if not total:
+        return []
+    ranked = sorted(counts.items(), key=lambda item: -item[1])
+    return [(cause, count, count / total) for cause, count in ranked if count]
