@@ -584,6 +584,28 @@ def _draft_wave(members, phase, prompt, workers):
         return list(pool.map(one, members))
 
 
+def _next_wave(candidates, drafts, tried, families):
+    """Pick the authors for the next draft wave, without repeating a model or a family.
+
+    One author per wave when running sequentially, so each later author still sees the
+    earlier rejections in its prompt (the original behaviour).
+    """
+    wave, wave_families = [], set()
+    size = 1 if DRAFT_WORKERS <= 1 else 2 - len(drafts)
+    for member in candidates:
+        vendor, model, family = member
+        if len(wave) >= min(size, 4 - len(tried)):
+            break
+        if (vendor, model) in tried or any(w[:2] == (vendor, model) for w in wave):
+            continue
+        if len(families) > 1 and (family in wave_families
+                                  or any(d["family"] == family for d in drafts)):
+            continue
+        wave.append(member)
+        wave_families.add(family)
+    return wave
+
+
 def select_patch(panel, judges, prompt, calls, attempt, dead=None):
     """Each retry rotates authors and requires fresh agreement on the exact files.
 
@@ -600,21 +622,7 @@ def select_patch(panel, judges, prompt, calls, attempt, dead=None):
     candidates = usable[offset:] + usable[:offset]
     tried = set()
     while len(drafts) < 2 and len(tried) < 4:
-        wave, wave_families = [], set()
-        for member in candidates:
-            vendor, model, family = member
-            # One author per wave when running sequentially, so each later author still
-            # sees the earlier rejections in its prompt (the original behaviour).
-            size = 1 if DRAFT_WORKERS <= 1 else 2 - len(drafts)
-            if len(wave) >= min(size, 4 - len(tried)):
-                break
-            if (vendor, model) in tried or any(w[:2] == (vendor, model) for w in wave):
-                continue
-            if len(families) > 1 and (family in wave_families
-                                      or any(d["family"] == family for d in drafts)):
-                continue
-            wave.append(member)
-            wave_families.add(family)
+        wave = _next_wave(candidates, drafts, tried, families)
         if not wave:
             break
         tried.update(m[:2] for m in wave)
