@@ -105,7 +105,9 @@ def text_of(res):
     if not isinstance(res, dict) or not res.get("ok"):
         return ""
     try:
-        choice = json.loads(res["body"])["choices"][0]
+        # Duplicate keys are ambiguous (json_of rejects them too): a second
+        # "choices"/"content"/"finish_reason" must not mask a truncated first.
+        choice = json.loads(res["body"], object_pairs_hook=_unique_keys)["choices"][0]
         reason = choice.get("finish_reason")
         if isinstance(reason, str) and reason.strip().casefold() in (
                 "length", "content_filter"):

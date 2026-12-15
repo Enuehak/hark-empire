@@ -58,6 +58,24 @@ def test_text_of_never_falls_back_to_second_choice():
     assert code.text_of({"ok": True, "body": body}) == ""
 
 
+def test_text_of_duplicate_choices_cannot_mask_a_truncated_first():
+    body = ('{"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}],'
+            ' "choices": [{"message": {"content": "second"}, "finish_reason": "stop"}]}')
+    assert code.text_of({"ok": True, "body": body}) == ""
+
+
+def test_text_of_duplicate_finish_reason_is_ambiguous():
+    body = ('{"choices": [{"message": {"content": "partial"},'
+            ' "finish_reason": "length", "finish_reason": "stop"}]}')
+    assert code.text_of({"ok": True, "body": body}) == ""
+
+
+def test_text_of_duplicate_content_is_ambiguous():
+    body = ('{"choices": [{"message": {"content": "first", "content": "second"},'
+            ' "finish_reason": "stop"}]}')
+    assert code.text_of({"ok": True, "body": body}) == ""
+
+
 def test_text_of_returns_content_verbatim():
     assert code.text_of(_res(content="  hello\n")) == "  hello\n"
     assert code.text_of(_res(content="")) == ""
