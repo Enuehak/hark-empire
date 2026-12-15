@@ -95,3 +95,8 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def ok_model_names_1838(rows):
+    """Sorted unique model names with at least one HTTP 200 row and no error."""
+    return sorted({str(r["model"]) for r in (rows or []) if isinstance(r, dict) and r.get("http") == 200 and "error" not in r and r.get("model")})
