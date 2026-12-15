@@ -12,6 +12,7 @@ UTC = timezone(timedelta(0))
 MAX_RETRIES = 2
 MAX_RETRY_DELAY = 60
 MAX_COMPLETION_TOKENS = 512
+NON_TEXT_PART_TOKENS = 1024  # flat allowance for an image or other non-text part
 
 
 def _checked_tokens(tokens):
@@ -75,11 +76,21 @@ class TokenBudget:
 def request_cost(messages):
     # UTF-8 bytes plus framing and completion allowance. An estimate, not provider tokenization.
     cost = MAX_COMPLETION_TOKENS + 32
-    for message in messages:
-        content = message.get("content")
+    for message in messages or ():
+        content = message.get("content") if isinstance(message, dict) else message
         cost += 16
         if isinstance(content, str):
-            cost += len(content.encode("utf-8"))
+            cost += len(content.encode("utf-8", "replace"))
+        elif isinstance(content, (list, tuple)):
+            # Vision/tool messages carry a list of parts; ignoring it undercounts the request.
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                text = part.get("text")
+                if isinstance(text, str):
+                    cost += len(text.encode("utf-8", "replace"))
+                elif part.get("type") not in (None, "text"):
+                    cost += NON_TEXT_PART_TOKENS
     return cost
 
 

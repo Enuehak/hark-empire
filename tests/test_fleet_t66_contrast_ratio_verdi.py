@@ -1,5 +1,5 @@
-import pytest
 import agent_ui
+import pytest
 
 
 def test_흑백_대비_최대값과_통과_판정():

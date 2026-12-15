@@ -1,0 +1,252 @@
+"""Boundary tests for the core gate, budget, probe and task modules (cycle 10)."""
+import json
+import urllib.error
+
+import agent_code
+import agent_probe
+import model_rate_limit
+import patch_guard
+import pytest
+from hark_tasks.reminder_queue import ReminderQueue
+
+# ---------------------------------------------------------------- patch_guard
+
+CLASS_TEST = "class TestA:\n    def test_a(self):\n        assert len('a') == 1\n"
+
+
+def test_method_appended_to_test_class_counts_as_a_test(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_x.py").write_text(CLASS_TEST)
+    grown = CLASS_TEST + "\n    def test_b(self):\n        assert len('ab') == 2\n"
+    entries = [{"path": "tests/test_x.py", "content": grown}]
+    assert patch_guard.edit_problems(tmp_path, entries, require_tests=True) == []
+
+
+def test_appended_indented_method_without_assertion_is_still_rejected(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_x.py").write_text(CLASS_TEST)
+    grown = CLASS_TEST + "\n    def test_b(self):\n        value = 1\n"
+    problems = patch_guard.edit_problems(
+        tmp_path, [{"path": "tests/test_x.py", "content": grown}], require_tests=True)
+    assert problems == ["tests/test_x.py: add a meaningful test assertion"]
+
+
+def test_appended_text_that_breaks_the_file_is_reported_not_raised(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_x.py").write_text(CLASS_TEST)
+    grown = CLASS_TEST + "\n      def test_b(self):\n    assert True\n"
+    problems = patch_guard.edit_problems(
+        tmp_path, [{"path": "tests/test_x.py", "content": grown}], require_tests=True)
+    assert len(problems) == 1 and "Error at line" in problems[0]
+
+
+# ---------------------------------------------------------------- agent_code
+
+def test_syntax_check_survives_directory_and_dangling_link_named_py(tmp_path):
+    scripts = tmp_path / "scripts"
+    (scripts / "pkg.py").mkdir(parents=True)
+    (scripts / "gone.py").symlink_to(tmp_path / "missing.py")
+    (scripts / "good.py").write_text("x = 1\n")
+    (scripts / "bad.py").write_text("def broken(:\n")
+    result = agent_code.syntax_check("scripts", root=tmp_path)
+    assert result["rc"] == 1
+    lines = result["out"].splitlines()
+    assert any(line.startswith("scripts/bad.py:1:") for line in lines)
+    assert "scripts/gone.py:?: FileNotFoundError" in lines
+    assert not any("pkg.py" in line or "good.py" in line for line in lines)
+
+
+def test_syntax_check_still_passes_a_clean_tree(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/good.py").write_text("x = 1\n")
+    assert agent_code.syntax_check("scripts", root=tmp_path)["rc"] == 0
+
+
+def _scripted_post(monkeypatch, module_attr, replies):
+    seen = []
+
+    def fake(*args, **kwargs):
+        seen.append(args)
+        return dict(replies[min(len(seen), len(replies)) - 1])
+
+    monkeypatch.setattr(*module_attr, fake)
+    return seen
+
+
+def test_ask_retries_a_cold_start_503_then_returns_the_answer(monkeypatch):
+    seen = _scripted_post(monkeypatch, (agent_code, "_post"), [
+        {"ok": False, "status": 503, "error": "HTTP 503", "retry_after": None},
+        {"ok": True, "status": 200, "body": "{}"}])
+    waits = []
+    res = agent_code._post_patient("u", {}, {}, sleep=waits.append)
+    assert (res["ok"], res["attempts"], len(seen), waits) == (True, 2, 2, [1])
+
+
+def test_ask_retry_is_bounded_and_keeps_the_last_failure(monkeypatch):
+    seen = _scripted_post(monkeypatch, (agent_code, "_post"), [
+        {"ok": False, "status": 429, "error": "HTTP 429", "retry_after": 0.5}])
+    waits = []
+    res = agent_code._post_patient("u", {}, {}, sleep=waits.append)
+    assert (res["status"], res["attempts"], len(seen), waits) == (429, 3, 3, [0.5, 0.5])
+
+
+@pytest.mark.parametrize("reply", [
+    {"ok": False, "status": 503, "retry_after": agent_code.MAX_RETRY_WAIT + 1},
+    {"ok": False, "status": 500, "error": "HTTP 500"},
+    {"ok": False, "status": 0, "error": "URLError"},
+    {"ok": True, "status": 200, "body": "{}"},
+])
+def test_ask_does_not_retry_long_waits_or_other_failures(monkeypatch, reply):
+    seen = _scripted_post(monkeypatch, (agent_code, "_post"), [reply])
+    waits = []
+    res = agent_code._post_patient("u", {}, {}, sleep=waits.append)
+    assert (len(seen), waits, "attempts" in res) == (1, [], False)
+
+
+def test_post_reports_retry_after_from_an_http_error(monkeypatch):
+    def refuse(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 503, "busy", {"Retry-After": "7"}, None)
+
+    monkeypatch.setattr(agent_code.urllib.request, "urlopen", refuse)
+    res = agent_code._post("https://example.invalid/x", {}, {})
+    assert (res["status"], res["retry_after"]) == (503, 7.0)
+
+
+# ---------------------------------------------------------------- model_rate_limit
+
+BASE_COST = model_rate_limit.MAX_COMPLETION_TOKENS + 32
+
+
+def test_request_cost_counts_vision_parts():
+    message = {"role": "user", "content": [
+        {"type": "text", "text": "가" * 100},
+        {"type": "image_url", "image_url": {"url": "https://example.invalid/a.png"}}]}
+    assert model_rate_limit.request_cost([message]) == (
+        BASE_COST + 16 + 300 + model_rate_limit.NON_TEXT_PART_TOKENS)
+
+
+def test_request_cost_tolerates_malformed_messages():
+    assert model_rate_limit.request_cost(None) == BASE_COST
+    assert model_rate_limit.request_cost(["hi", None, 3]) == BASE_COST + 16 * 3 + 2
+    assert model_rate_limit.request_cost([{"content": [None, 1, {}, {"type": "text"}]}]) == (
+        BASE_COST + 16)
+    assert model_rate_limit.request_cost([{"content": "\ud800"}]) == BASE_COST + 16 + 1
+
+
+# ---------------------------------------------------------------- hark_tasks
+
+def test_cancelled_reminders_do_not_accumulate_in_the_heap():
+    queue = ReminderQueue(4)
+    keep = queue.push("keep", 5)
+    for _ in range(2000):
+        assert queue.cancel(queue.push("later", 9e9))
+    assert len(queue._heap) <= 2 * len(queue) + 17
+    assert (len(queue), queue.peek()) == (1, (5.0, "keep"))
+    assert queue.pop_due(10) == ["keep"] and not queue.cancel(keep)
+
+
+def test_compaction_keeps_order_of_survivors():
+    queue = ReminderQueue(64)
+    ids = [queue.push(f"r{i}", 100 - i) for i in range(40)]
+    for rid in ids[::2]:
+        queue.cancel(rid)
+    queue._heap.extend((9e9, 10_000 + i, -i - 1, "ghost") for i in range(60))
+    assert queue.cancel(ids[1])
+    assert all(item[2] in queue._live for item in queue._heap)
+    assert queue.pop_due(1000) == [f"r{i}" for i in range(39, 1, -2)]
+
+
+# ---------------------------------------------------------------- agent_probe
+
+@pytest.mark.parametrize(("row", "cause"), [
+    ({"ok": True, "status": 200}, "ok"),
+    ({"ok": True, "status": 200, "attempts": 2}, "cold_start"),
+    ({"ok": True, "status": 200, "within_budget": False}, "slow"),
+    ({"ok": False, "status": 0, "error": "no GITHUB_TOKEN"}, "not_configured"),
+    ({"ok": False, "status": 0, "error": "TimeoutError: timed out"}, "timeout"),
+    ({"ok": False, "status": 0, "error": "URLError: refused"}, "unreachable"),
+    ({"ok": False, "status": 429}, "rate_limited"),
+    ({"ok": False, "status": 403}, "auth"),
+    ({"ok": False, "status": 404}, "not_found"),
+    ({"ok": False, "status": 503}, "upstream_unavailable"),
+    ({"ok": False, "status": 500}, "server_error"),
+    ({"ok": False, "status": 200, "error": "unexpected response format"}, "shape_mismatch"),
+    ({"ok": False, "status": 418}, "client_error"),
+    ({"ok": False, "status": None}, "unreachable"),
+    ({"ok": False, "status": True}, "unreachable"),
+    (None, "invalid"),
+])
+def test_diagnose_names_the_cause(row, cause):
+    assert agent_probe.diagnose(row) == cause
+
+
+def test_benchmark_ranks_answering_models_and_ignores_bad_rows():
+    rows = [
+        {"kind": "model", "ok": True, "name": "slow", "ms": 2000, "tokens": 4},
+        {"kind": "model", "ok": True, "name": "fast", "ms": 500, "tokens": 2},
+        {"kind": "model", "ok": True, "name": "instant", "ms": 0, "tokens": 2},
+        {"kind": "model", "ok": True, "name": "untallied", "ms": 900, "tokens": None},
+        {"kind": "model", "ok": False, "name": "down", "ms": 10, "tokens": 1},
+        {"kind": "model", "ok": True, "name": "bad", "ms": "fast", "tokens": 1},
+        {"kind": "http", "ok": True, "name": "page", "ms": 5},
+        None,
+    ]
+    ranked = agent_probe.benchmark(rows)
+    assert [(r["name"], r["tokens_per_s"]) for r in ranked] == [
+        ("instant", None), ("fast", 4.0), ("untallied", None), ("slow", 2.0)]
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", "null", '{"http": null, "models": 3}'])
+def test_load_manifest_survives_malformed_files(tmp_path, text):
+    path = tmp_path / "probes.json"
+    path.write_text(text)
+    http, models = agent_probe.load_manifest(path)
+    assert [e["name"] for e in http] == ["mc-live-health"] and models == []
+
+
+def test_load_manifest_survives_a_missing_file_and_reads_a_good_one(tmp_path):
+    assert agent_probe.load_manifest(tmp_path / "absent.json")[1] == []
+    path = tmp_path / "probes.json"
+    path.write_text(json.dumps({"http": [{"name": "home", "path": "/"}],
+                                "models": [{"name": "m", "vendor": "github"}]}))
+    http, models = agent_probe.load_manifest(path)
+    assert [e["name"] for e in http] == ["home", "mc-live-health"]
+    assert models == [{"name": "m", "vendor": "github"}]
+
+
+def test_model_probe_retries_a_cold_start_and_records_it(monkeypatch):
+    answer = json.dumps({"choices": [{"message": {"content": "ok"}}],
+                         "usage": {"completion_tokens": 1}})
+    seen = _scripted_post(monkeypatch, (agent_probe, "post_chat"), [
+        {"ok": False, "status": 503, "body": "", "error": "HTTP 503", "ms": 40,
+         "retry_after": 0},
+        {"ok": True, "status": 200, "body": answer, "ms": 25}])
+    row = agent_probe.probe_model({"name": "p", "vendor": "pollinations"})
+    assert (row["ok"], row["attempts"], len(seen)) == (True, 2, 2)
+    assert agent_probe.diagnose(row) == "cold_start"
+
+
+@pytest.mark.parametrize("reply", [
+    {"ok": False, "status": 503, "body": "", "error": "HTTP 503", "ms": 1, "retry_after": 30},
+    {"ok": False, "status": 401, "body": "", "error": "HTTP 401", "ms": 1},
+    {"ok": False, "status": 0, "body": "", "error": "URLError", "ms": 1},
+])
+def test_model_probe_does_not_retry_long_waits_or_other_failures(monkeypatch, reply):
+    seen = _scripted_post(monkeypatch, (agent_probe, "post_chat"), [reply])
+    waits = []
+    res = agent_probe.post_chat_patient("u", {}, {}, sleep=waits.append)
+    assert (len(seen), waits, res.get("attempts")) == (1, [], None)
+
+
+def test_probe_main_reports_despite_bad_manifest_and_unwritable_summary(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_probe, "OUT", tmp_path)
+    monkeypatch.setattr(agent_probe, "MANIFEST", tmp_path / "absent.json")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path))  # a directory cannot be appended
+    monkeypatch.setattr(agent_probe, "get", lambda url, **kw: {
+        "ok": False, "status": 502, "body": "", "error": "HTTP 502", "ms": 3})
+    agent_probe.main()
+    report = json.loads((tmp_path / "probe-report.json").read_text())
+    assert (report["total"], report["down"]) == (1, 1)
+    assert report["diagnosis"] == {"upstream_unavailable": 1} and report["benchmark"] == []
+    assert report["results"][0]["diagnosis"] == "upstream_unavailable"
+    assert "자가진단: upstream_unavailable 1" in (tmp_path / "probe-result.md").read_text()

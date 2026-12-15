@@ -49,6 +49,10 @@ class ReminderQueue:
             if reminder_id not in self._live:
                 return False
             self._live.discard(reminder_id)
+            # Cancelled entries below the top are otherwise kept until they come due.
+            if len(self._heap) > 2 * len(self._live) + 16:
+                self._heap = [item for item in self._heap if item[2] in self._live]
+                heapq.heapify(self._heap)
             return True
 
     def peek(self) -> tuple[float, str] | None:
