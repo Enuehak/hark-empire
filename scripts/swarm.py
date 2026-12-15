@@ -1172,6 +1172,22 @@ def shard_names_sorted(shards: list) -> list:
     return sorted(names)
 
 
+def duplicate_shard_names(shards: list) -> list:
+    """샤드 이름이 두 번 이상 나온 경우만 정렬해 반환. 깨진 레코드는 무시."""
+    seen: set = set()
+    dup: set = set()
+    for rec in shards or []:
+        if not isinstance(rec, dict):
+            continue
+        name = rec.get("shard")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if name in seen:
+            dup.add(name)
+        seen.add(name)
+    return sorted(dup)
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:

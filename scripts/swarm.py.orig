@@ -696,12 +696,21 @@ def _pem_header_only(lines: list, index: int, end: int) -> bool:
     """
     if _PEM_BODY_RUN.search(lines[index][end:]):
         return False
+    body_chars = 0
     for follow in lines[index + 1:index + 5]:
         text = follow.strip()
         if text.startswith("-----END"):
             break
         if _PEM_BODY_RUN.fullmatch(text):
             return False
+        # Keys wrapped into short base64 lines still count as a body once
+        # consecutive lines add up; a lone short word after a fixture does not.
+        if re.fullmatch(r"[A-Za-z0-9+/=]{8,}", text):
+            body_chars += len(text)
+            if body_chars >= 40:
+                return False
+        elif text and ":" not in text:
+            body_chars = 0
     return True
 
 
@@ -1149,6 +1158,20 @@ def ok_shard_names(shards: list) -> list:
     return names
 
 
+def shard_names_sorted(shards: list) -> list:
+    """Sorted unique shard names; safe on empty/malformed records."""
+    if not isinstance(shards, (list, tuple)):
+        return []
+    names = set()
+    for rec in shards:
+        if not isinstance(rec, dict):
+            continue
+        name = rec.get("shard")
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip())
+    return sorted(names)
+
+
 def build_ops(shards: list) -> dict:
     by_kind: dict[str, list] = {}
     for rec in shards:
@@ -1382,6 +1405,20 @@ def main() -> int:
         return 0 if rec.get("ok") else 1
     publish = str(args.publish).strip().lower() not in ("false", "0", "no", "")
     return aggregate(Path(args.artifacts), publish)
+
+
+def finding_severity_counts(shards: list) -> dict:
+    """샤드 findings의 severity별 개수(error/warn/other). 깨진 레코드는 건너뛴다."""
+    counts = {"error": 0, "warn": 0, "other": 0}
+    for rec in shards or []:
+        if not isinstance(rec, dict):
+            continue
+        for item in rec.get("findings") or []:
+            if not isinstance(item, dict):
+                continue
+            severity = item.get("severity")
+            counts[severity if severity in ("error", "warn") else "other"] += 1
+    return counts
 
 
 if __name__ == "__main__":
