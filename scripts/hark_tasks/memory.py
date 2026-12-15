@@ -12,8 +12,11 @@ _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
 
 
 def append_memory(event: str) -> None:
-    default = Path.home() / ".local/state/hark-empire/memory.md"
-    path = Path(os.environ.get("HARK_MEMORY_PATH") or default).expanduser()
+    # Resolve the home directory only when it is needed: Path.home() raises RuntimeError
+    # for an account without one, which must not break an explicitly configured path.
+    configured = os.environ.get("HARK_MEMORY_PATH")
+    path = (Path(configured) if configured
+            else Path.home() / ".local/state/hark-empire/memory.md").expanduser()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     # NUL or terminal escapes would make the log binary to grep or repaint a viewer's screen.
@@ -32,7 +35,9 @@ def append_memory(event: str) -> None:
             stream.seek(-1, os.SEEK_END)
             if stream.read(1) != b"\n":
                 entry = "\n" + entry
-        stream.write(entry.encode("utf-8"))
+        # A lone surrogate (broken emoji from a chat API) cannot be encoded strictly;
+        # losing the whole entry over one character would hide the event.
+        stream.write(entry.encode("utf-8", "replace"))
 
 
 def parse_memory_entry(line: str) -> tuple[datetime, str]:
@@ -55,7 +60,7 @@ def parse_memory_entry(line: str) -> tuple[datetime, str]:
     if not separator and not stamp:
         raise ValueError("memory entry is missing its timestamp")
     try:
-        timestamp = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        timestamp = datetime.fromisoformat(stamp.replace("Z", "+00:00"))  # noqa: FURB162 - Python 3.10 cannot parse "Z"
     except ValueError:
         raise ValueError(f"invalid memory entry timestamp: {stamp!r}") from None
     if timestamp.tzinfo is None:

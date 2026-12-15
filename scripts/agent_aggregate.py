@@ -775,7 +775,7 @@ def latency_summary(records):
         value = rec.get("latency_ms", rec.get("ms"))
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
-        if value < 0 or value != value or value == float("inf"):
+        if value < 0 or value != value or value == float("inf"):  # noqa: PLR0124 - NaN check
             continue
         values.append(value)
     if not values:
