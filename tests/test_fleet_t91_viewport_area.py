@@ -1,5 +1,5 @@
-import pytest
 import agent_ui
+import pytest
 
 
 @pytest.mark.parametrize(

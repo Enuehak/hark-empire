@@ -1,5 +1,5 @@
-import pytest
 import agent_aggregate
+import pytest
 
 
 def test_ok_ratio_empty_or_none():

@@ -1,5 +1,5 @@
-import pytest
 import agent_ui
+
 
 def test_오버플로가_0이고_토큰도_0이면_통과():
     """오버플로가 0이고 허용치도 0이면 True를 반환한다."""

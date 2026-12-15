@@ -1,7 +1,6 @@
 """agent_audit.score_of / merge_deductions: the vote-parsing and deduction-merging steps of run_audit, tested directly."""
-import pytest
-
 import agent_audit
+import pytest
 from agent_audit import merge_deductions, score_of
 
 
@@ -32,7 +31,7 @@ def test_score_of_rejects_malformed_answers(obj):
 
 
 def verdict(family, *items):
-    return {"family": family, "deductions": [dict(item=i, why="w-" + i, fix="") for i in items]}
+    return {"family": family, "deductions": [dict(item=i, why="w-" + i, fix="") for i in items]}  # noqa: C408
 
 
 def test_one_family_counts_one_vote_per_item_even_if_it_repeats():

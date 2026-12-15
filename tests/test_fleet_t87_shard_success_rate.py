@@ -1,5 +1,5 @@
-import pytest
 import agent_aggregate
+
 
 def test_빈_입력은_0을_반환한다():
     """빈 리스트와 None 입력은 0.0을 반환한다."""

@@ -8,13 +8,14 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import socket
 import ssl
 import statistics
 import time
 import urllib.parse
 
-from common import OUT, TARGETS, finish, run_command
+from common import OUT, TARGETS, clone_url, finish, run_command
 
 LOGS = OUT / "logs"; LOGS.mkdir(exist_ok=True)
 UTC = datetime.timezone(datetime.timedelta(0))  # Also works on Python 3.10.
@@ -108,7 +109,8 @@ def repo_scan(t):
     else:
         repo, _, br = t.partition("#"); name = f"{re.sub(r'[^a-zA-Z0-9]+', '_', repo.split('/')[-1])[:40]}-{tag}"; d = f"/tmp/{name}"
         tok = os.environ.get("EMPIRE_PAT", "")
-        url = repo.replace("https://", f"https://x-access-token:{tok}@") if tok and "github.com" in repo else repo
+        url = clone_url(repo, tok)
+        shutil.rmtree(d, ignore_errors=True)  # 이전 실행의 클론이 남아 있으면 clone 이 실패해 토큰 문제로 오진된다
         rc, _, _ = sh(f"git clone {'-b ' + shlex.quote(br) if br else ''} {shlex.quote(url)} {d}", log=f"{name}_clone.log", timeout=300)
         if rc: return {"target": t, "error": "clone failed (private repo needs EMPIRE_PAT secret)"}
     r = {"target": t}; P = pathlib.Path(d)

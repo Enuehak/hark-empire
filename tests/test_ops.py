@@ -541,3 +541,68 @@ def test_http_code_class_summary_unknown_and_malformed_not_hidden():
     assert summary["unknown"] == 6 and summary["1xx"] == 1
     assert summary["status"] == "down"  # 1xx 만으로는 up 으로 세지 않는다
     assert codes == [True, None, "abc", 99, 600, "200.0", 101]  # 입력 변경 없음
+
+
+# ───────────────── 클론 토큰 유출·잔여 클론 (cycle 16) ─────────────────
+
+
+@pytest.mark.parametrize("repo", [
+    "https://evil.example/github.com/one/app",
+    "https://github.com.evil.example/one/app",
+    "https://evil.example/app?next=github.com",
+    "http://github.com/one/app",
+    "https://someone@github.com/one/app",
+    "git@github.com:one/app.git",
+    "https://[broken/one/app",
+])
+def test_clone_url_never_gives_the_token_to_another_host(repo):
+    import common
+
+    assert common.clone_url(repo, "ghp_secret") == repo
+
+
+def test_clone_url_authenticates_github_once_and_only_with_a_token():
+    import common
+
+    repo = "https://github.com/one/app?mirror=https://github.com/two/app"
+    assert common.clone_url(repo, "tok") == "https://x-access-token:tok@github.com/one/app?mirror=https://github.com/two/app"
+    assert common.clone_url("https://www.github.com/one/app", "tok").startswith("https://x-access-token:tok@www.")
+    assert common.clone_url("https://github.com/one/app", "") == "https://github.com/one/app"
+    assert common.clone_url(None, "tok") is None
+
+
+def test_repo_scan_does_not_send_the_token_to_a_lookalike_host(monkeypatch):
+    monkeypatch.setenv("EMPIRE_PAT", "ghp_secret")
+    commands = []
+    monkeypatch.setattr(ops, "sh", lambda cmd, **kw: (commands.append(cmd), (1, 0, ""))[1])
+    ops.repo_scan("https://evil.example/github.com/one/app")
+    assert commands and "ghp_secret" not in commands[0]
+
+
+def test_repo_scan_replaces_a_stale_clone_from_an_earlier_run(monkeypatch):
+    import pathlib
+
+    target = "https://github.com/one/stale-clone-check"
+    stale = pathlib.Path("/tmp") / f"stale_clone_check-{ops.target_tag(target)}"
+    stale.mkdir(parents=True, exist_ok=True)
+    (stale / "old.txt").write_text("left over")
+    seen = []
+    monkeypatch.setattr(ops, "sh", lambda cmd, **kw: (seen.append(stale.exists()), (1, 0, ""))[1])
+    try:
+        ops.repo_scan(target)
+        assert seen == [False]
+    finally:
+        import shutil
+
+        shutil.rmtree(stale, ignore_errors=True)
+
+
+def test_finish_keeps_the_report_when_the_job_summary_is_unwritable(tmp_path, monkeypatch, capsys):
+    import common
+
+    monkeypatch.setattr(common, "OUT", tmp_path)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "missing" / "summary.md"))
+    common.finish("ops", "title", ["line"], [{"ok": True}])
+    assert (tmp_path / "result.md").read_text().startswith("# title")
+    assert json.loads((tmp_path / "result.json").read_text())["results"] == [{"ok": True}]
+    assert "job summary not written" in capsys.readouterr().out

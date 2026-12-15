@@ -1,5 +1,5 @@
-import pytest
 import swarm
+
 
 def test_정렬된_고유_샤드명_반환():
     """중복을 제거하고 정렬된 샤드명을 반환한다."""
