@@ -674,7 +674,11 @@ def slowest_records(records, limit=3):
     if limit <= 0:
         return []
     rows = []
-    for rec in records or []:
+    try:
+        iterator = iter(records or [])
+    except TypeError:
+        return rows
+    for rec in iterator:
         if not isinstance(rec, dict):
             continue
         name, ms = rec.get("name"), rec.get("ms")
@@ -682,6 +686,8 @@ def slowest_records(records, limit=3):
             continue
         if isinstance(ms, bool) or not isinstance(ms, (int, float)):
             continue
+        if ms != ms or ms in (float("inf"), float("-inf")):
+            continue  # NaN/inf would poison the slowest-first ordering
         rows.append({"name": name, "ms": ms})
     rows.sort(key=lambda r: (-r["ms"], r["name"]))
     return rows[:limit]
