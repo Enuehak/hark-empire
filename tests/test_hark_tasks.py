@@ -746,3 +746,48 @@ def test_grid_helpers_reject_bad_interval_and_mixed_awareness():
         next_run_after(anchor, timedelta(minutes=30), anchor.replace(tzinfo=None))
     with pytest.raises(TypeError):
         missed_runs("2026-12-15", timedelta(minutes=30), anchor)
+
+
+# --- telegram_text (pure splitting of long reminders) ---
+from hark_tasks.telegram_text import split_telegram_message
+
+
+def test_split_telegram_message_short_and_empty_text():
+    assert split_telegram_message("") == []
+    assert split_telegram_message("확인 시간입니다.") == ["확인 시간입니다."]
+    assert split_telegram_message("x" * 4096) == ["x" * 4096]
+
+
+def test_split_telegram_message_hard_split_is_lossless_and_within_limit():
+    text = "가나다라마바사아자차카타파하" * 3
+    pieces = split_telegram_message(text, limit=10)
+    assert "".join(pieces) == text
+    assert all(0 < len(piece) <= 10 for piece in pieces)
+    assert len(pieces) == 5
+
+
+def test_split_telegram_message_prefers_whitespace_break():
+    text = "aaaa bbbb\ncccc dddd eeee"
+    assert split_telegram_message(text, limit=12) == [
+        "aaaa bbbb\n",
+        "cccc dddd ",
+        "eeee",
+    ]
+
+
+def test_split_telegram_message_counts_emoji_as_two_utf16_units():
+    assert split_telegram_message("🐰" * 5, limit=4) == ["🐰🐰", "🐰🐰", "🐰"]
+    with pytest.raises(ValueError):
+        split_telegram_message("🐰", limit=1)
+
+
+def test_split_telegram_message_rejects_bad_inputs():
+    for bad_text in (None, 123, ["확인"]):
+        with pytest.raises(TypeError):
+            split_telegram_message(bad_text)
+    for bad_limit in (True, "4096", 4.5):
+        with pytest.raises(TypeError):
+            split_telegram_message("확인", limit=bad_limit)
+    for bad_limit in (0, -1):
+        with pytest.raises(ValueError):
+            split_telegram_message("확인", limit=bad_limit)
