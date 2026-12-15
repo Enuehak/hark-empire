@@ -299,3 +299,89 @@ def test_docker_tags_do_not_collide_between_dockerfiles(tmp_path, monkeypatch):
     assert all(t.startswith(f"empire-test-{ops.target_tag('self')}-") for t in tags)
     assert [d["ok"] for d in r["docker_build"]] == [True, True]
 
+
+
+# ───────────────── 순수 함수 경계 (w13) ─────────────────
+def test_tls_status_fractional_infinite_and_container_inputs():
+    assert ops.tls_status(14.5) == "ok"  # 기준 14 를 소수점만큼 넘으면 ok
+    assert ops.tls_status(-0.1) == "expired"  # 0 미만이면 소수점이어도 만료
+    assert ops.tls_status(float("inf")) == "ok"
+    assert ops.tls_status(float("-inf")) == "expired"
+    assert ops.tls_status([]) == "unknown"
+    assert ops.tls_status({}) == "unknown"
+
+
+def test_tls_status_zero_warn_threshold():
+    assert ops.tls_status(0, warn_days=0) == "warn"  # 기준과 같으면 warn (<=)
+    assert ops.tls_status(1, warn_days=0) == "ok"
+
+
+def test_tls_line_zero_day_threshold_edge_and_falsy_status_fallback():
+    assert ops.tls_line({"tls_days_left": 0}) == "- TLS: ⚠️ 만료 임박 D-0 (기준 14일 이내)"
+    assert ops.tls_line({"tls_days_left": 15}) == "- TLS: 15 days left"  # 기준+1 은 평문
+    # tls_status 가 빈 문자열이면 falsy 라 다시 계산한다
+    assert ops.tls_line({"tls_days_left": 3, "tls_status": ""}) == "- TLS: ⚠️ 만료 임박 D-3 (기준 14일 이내)"
+    assert ops.tls_line({"tls_days_left": -1}) == "- TLS: 🚨 만료됨 (-1 days left)"
+
+
+def test_parse_pip_audit_malformed_dependency_shapes_are_unparsed():
+    # vulns 가 null 이거나 dependencies 가 dict 면 세지 않고 parsed=False 로 드러낸다
+    assert ops.parse_pip_audit('{"dependencies": [{"vulns": null}]}') == {
+        "vulns": 0, "packages": 0, "parsed": False}
+    assert ops.parse_pip_audit('{"dependencies": {"a": {}}}') == {
+        "vulns": 0, "packages": 0, "parsed": False}
+
+
+def test_parse_npm_audit_empty_and_negative_counts_stay_parsed():
+    # vulnerabilities 가 빈 dict 면 '메타데이터 없음'(parsed=False)과 구분된다
+    assert ops.parse_npm_audit('{"metadata": {"vulnerabilities": {}}}') == {"counts": {}, "parsed": True}
+    # 음수·0 건수도 정수라 그대로 남는다 (필터는 타입만 본다)
+    assert ops.parse_npm_audit('{"metadata": {"vulnerabilities": {"high": -2, "total": 0}}}') == {
+        "counts": {"high": -2, "total": 0}, "parsed": True}
+
+
+def test_target_tag_coerces_non_strings_and_distinguishes_suffixes():
+    assert ops.target_tag(None) == ops.target_tag("None")  # str(t) 로 강제 변환
+    assert ops.target_tag(123) == ops.target_tag("123")
+    assert len(ops.target_tag("")) == 8  # 빈 문자열도 8자 해시
+    base = ops.target_tag("https://github.com/one/app")
+    assert base != ops.target_tag("https://github.com/one/app#dev")  # 브랜치 접미사 구분
+    assert base != ops.target_tag("https://github.com/one/app/")  # 끝 슬래시도 구분
+
+def test_security_audit_summary_clean_when_all_checked_and_zero():
+    scans = [{"gitleaks_findings": 0, "pip_audit_vulns": 0, "npm_audit": {"high": 0},
+              "docker_build": [{"ok": True}]}]
+    summary = ops.security_audit_summary(scans)
+    assert summary["status"] == "clean"
+    assert summary["findings_total"] == 0 and summary["unknown"] == 0
+    assert summary["scans"] == 1 and summary["errors"] == 0
+
+
+def test_security_audit_summary_sums_findings_and_flags_attention():
+    scans = [
+        {"gitleaks_findings": 2, "pip_audit_vulns": 3, "npm_audit": {"high": 1, "low": 4}},
+        {"gitleaks_findings": 0, "npm_audit": {"high": 2}, "docker_build": [{"ok": False}]},
+        {"error": "clone failed"},
+    ]
+    summary = ops.security_audit_summary(scans)
+    assert summary["status"] == "attention"
+    assert summary["findings_total"] == 12
+    assert summary["npm_audit"] == {"high": 3, "low": 4}
+    assert summary["docker_failures"] == 1 and summary["errors"] == 1
+
+
+def test_security_audit_summary_unknown_not_hidden_as_zero():
+    scans = [{"gitleaks_findings": None, "pip_audit_vulns": 0, "pip_audit_unparsed": 1,
+              "npm_audit": {"unparsed": 2}}]
+    summary = ops.security_audit_summary(scans)
+    assert summary["status"] == "unknown"
+    assert summary["findings_total"] == 0 and summary["unknown"] == 4
+
+
+def test_security_audit_summary_tolerates_malformed_input():
+    assert ops.security_audit_summary(None)["status"] == "unknown"
+    assert ops.security_audit_summary([])["scans"] == 0
+    summary = ops.security_audit_summary(
+        ["junk", {"gitleaks_findings": True, "pip_audit_vulns": -5, "npm_audit": "x"}])
+    assert summary["scans"] == 1 and summary["findings_total"] == 0
+    assert summary["status"] == "unknown"
