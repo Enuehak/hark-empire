@@ -70,6 +70,11 @@ def now() -> str:
 
 
 def finding(area: str, item: str, detail: str, fix: str = "", severity: str = "warn") -> dict:
+    # Non-str detail/fix must not crash a shard that already measured.
+    detail = detail if isinstance(detail, str) else str(detail or "")
+    fix = fix if isinstance(fix, str) else str(fix or "")
+    if severity not in ("error", "warn", "info"):
+        severity = "warn"
     return {"severity": severity, "area": area, "item": item, "detail": detail[:600], "fix": fix[:400]}
 
 
