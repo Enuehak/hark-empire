@@ -281,6 +281,39 @@ def route(deductions):
     return "ui_polish"
 
 
+def score_of(obj):
+    """한 모델의 답(dict)에서 0~100 정수 점수를 꺼낸다. 모양이 틀리면(bool·범위 밖·목록 아님) None."""
+    if not isinstance(obj, dict) or not obj or isinstance(obj.get("score"), bool):
+        return None
+    deductions = obj.get("deductions", [])
+    if not (isinstance(deductions, list) and all(isinstance(item, dict) for item in deductions)
+            and isinstance(obj.get("strengths", []), list)):
+        return None
+    try:
+        value = float(obj.get("score"))
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return int(value) if 0 <= value <= 100 else None
+
+
+def merge_deductions(verdicts, limit=8):
+    """감점 통합: 같은 항목은 계열별 1표로 세어서 표 많은 순(같으면 이름순)으로 최대 limit건."""
+    merged = {}
+    for v in verdicts:
+        for d in v["deductions"]:
+            key = re.sub(r"[\W_]+", " ", d["item"].lower()).strip()[:60]
+            if not key:
+                continue
+            cur = merged.setdefault(key, {"item": d["item"], "why": d["why"], "fix": d["fix"],
+                                          "votes": 0, "families": []})
+            if v["family"] not in cur["families"]:
+                cur["families"].append(v["family"])
+                cur["votes"] += 1
+            if not cur["fix"] and d["fix"]:
+                cur["fix"] = d["fix"]
+    return sorted(merged.values(), key=lambda x: (-x["votes"], x["item"]))[:limit]
+
+
 def _write(path, text, append=False):
     """감사 결과 파일 쓰기. 패널 호출(느리고 되돌릴 수 없는 일)이 끝난 뒤의 디스크 오류가
     이미 모은 판정을 잃게 하지 않는다 — 경고만 남기고 계속한다."""
@@ -309,17 +342,7 @@ def run_audit(ui, probe, max_models=6):
         if not isinstance(res, dict):
             res = {"ok": False, "error": "invalid response"}
         obj = json_of(text_of(res))
-        score = None
-        if (obj and not isinstance(obj.get("score"), bool)
-                and isinstance(obj.get("deductions", []), list)
-                and all(isinstance(item, dict) for item in obj.get("deductions", []))
-                and isinstance(obj.get("strengths", []), list)):
-            try:
-                value = float(obj.get("score"))
-                if 0 <= value <= 100:
-                    score = int(value)
-            except (ValueError, TypeError, OverflowError):
-                score = None
+        score = score_of(obj)
         calls.append({"vendor": vendor, "model": model, "family": family,
                       "ok": bool(obj) and score is not None, "status": res.get("status"),
                       "ms": res.get("ms"), "error": str(res.get("error") or "")[:80]})
@@ -332,21 +355,7 @@ def run_audit(ui, probe, max_models=6):
                              "summary": str(obj.get("summary") or "")[:240]})
     scores = [v["score"] for v in verdicts]
     median = round(statistics.median(scores)) if scores else None
-    # 감점 통합: 같은 항목은 세어서 우선순위를 만든다
-    merged = {}
-    for v in verdicts:
-        for d in v["deductions"]:
-            key = re.sub(r"[\W_]+", " ", d["item"].lower()).strip()[:60]
-            if not key:
-                continue
-            cur = merged.setdefault(key, {"item": d["item"], "why": d["why"], "fix": d["fix"],
-                                          "votes": 0, "families": []})
-            if v["family"] not in cur["families"]:
-                cur["families"].append(v["family"])
-                cur["votes"] += 1
-            if not cur["fix"] and d["fix"]:
-                cur["fix"] = d["fix"]
-    deductions = sorted(merged.values(), key=lambda x: (-x["votes"], x["item"]))[:8]
+    deductions = merge_deductions(verdicts)
     kind = route(deductions) if deductions else None
     actions = []
     if deductions:
