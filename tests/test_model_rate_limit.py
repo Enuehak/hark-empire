@@ -261,3 +261,103 @@ def test_message_cost_counts_all_frames_and_only_text_bytes():
               {"content": False}, {"content": {}}, {"content": "한A"}]
     assert request_cost([]) == 512 + 32
     assert request_cost(iter(frames)) == 512 + 32 + 16 * len(frames) + 4
+
+
+# --- T8 cycle3 w15: fractional cap, minimum limit, reservation and expiry boundaries ---
+
+def test_fractional_retry_after_around_cap():
+    assert retry_after_seconds("59.5") == 59.5
+    assert retry_after_seconds("60.5") == 60.5
+    for value, retried in (("59.5", True), ("60.5", False)):
+        now = [0.0]
+        delays = []
+
+        def fake_sleep(delay, now=now, delays=delays):
+            delays.append(delay)
+            now[0] += delay
+
+        budget = TokenBudget(1000, clock=lambda: now[0], sleep=fake_sleep)
+        limited = SimpleNamespace(status_code=429, headers={"Retry-After": value}, close=Mock())
+        ok = SimpleNamespace(status_code=200, headers={}, close=Mock())
+        send = Mock(side_effect=[limited, ok])
+        result = post_with_budget(send, budget, 100, sleep=fake_sleep, jitter=lambda *_: 0)
+        if retried:
+            assert result is ok
+            assert send.call_count == 2
+            assert delays == [59.5]
+            limited.close.assert_called_once()
+        else:
+            assert result is limited
+            send.assert_called_once()
+            assert delays == []
+            limited.close.assert_not_called()
+
+
+def test_budget_limit_one_is_the_minimum():
+    for limit in (0.5, 0.999):
+        try:
+            TokenBudget(limit)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"limit {limit} should be rejected")
+    budget = TokenBudget(1, clock=lambda: 0, sleep=lambda delay: None)
+    budget.wait_for_capacity(1)
+    try:
+        budget.wait_for_capacity(1.000001)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("cost above a limit of 1 should be rejected")
+
+
+def test_reserved_charge_above_reservation_is_rejected_without_mutation():
+    budget = TokenBudget(1000, clock=lambda: 0, sleep=lambda delay: None)
+    budget.wait_for_capacity(100, reserve=True)
+    try:
+        budget.charge(100.5, reserved=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("charge above the reservation should be rejected")
+    assert budget.used == 0
+    assert budget._in_flight == 100
+    assert list(budget.charges) == []
+    budget.charge(40, reserved=True)
+    assert budget.used == 40
+    assert budget._in_flight == 60
+    budget.charge(60, reserved=True)
+    assert budget.used == 100
+    assert budget._in_flight == 0
+
+
+def test_charge_expires_exactly_at_window_boundary():
+    now = [0.0]
+    delays = []
+
+    def fake_sleep(delay):
+        delays.append(delay)
+        now[0] += delay
+
+    budget = TokenBudget(1000, clock=lambda: now[0], sleep=fake_sleep)
+    budget.charge(600)
+    now[0] = 59.5
+    budget.wait_for_capacity(401)
+    assert delays == [0.5]
+    assert now[0] == 60.0
+    assert budget.used == 0
+    assert list(budget.charges) == []
+
+
+def test_non_retryable_status_is_returned_once_and_still_charged():
+    now = [0.0]
+    delays = []
+    budget = TokenBudget(1000, clock=lambda: now[0], sleep=delays.append)
+    failed = SimpleNamespace(status_code=500, headers={"Retry-After": "0"}, close=Mock())
+    send = Mock(return_value=failed)
+    result = post_with_budget(send, budget, 100, sleep=delays.append, jitter=lambda *_: 0)
+    assert result is failed
+    send.assert_called_once()
+    assert delays == []
+    assert budget.used == 100
+    failed.close.assert_not_called()
