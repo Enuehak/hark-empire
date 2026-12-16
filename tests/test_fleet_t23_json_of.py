@@ -274,3 +274,20 @@ def test_prose_braces_after_the_answer_do_not_discard_it(text):
 ])
 def test_object_attempts_stay_ambiguous_or_wrapped(text):
     assert code.json_of(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    '설명 ] [{"a": 1}]',  # a stray "]" must not cancel the "[" wrapping the object
+    '][{"a": 1}]',
+    '설명 ] [참고 [{"a": 1}]',  # nor may it cancel a later, still-unclosed "["
+])
+def test_stray_closing_bracket_does_not_unwrap_an_array_answer(text):
+    assert code.json_of(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    '설명 ] {"a": 1}',  # a stray closing bracket alone is just prose
+    '설명 ][참고] {"a": 1}',  # and a balanced aside after it stays prose
+])
+def test_stray_closing_bracket_alone_does_not_hide_the_answer(text):
+    assert code.json_of(text) == {"a": 1}
