@@ -291,3 +291,22 @@ def test_stray_closing_bracket_does_not_unwrap_an_array_answer(text):
 ])
 def test_stray_closing_bracket_alone_does_not_hide_the_answer(text):
     assert code.json_of(text) == {"a": 1}
+
+
+@pytest.mark.parametrize("text", [
+    '설명 "[참고" {"a": 1}',  # a quoted "[" is prose, not an array wrapping the answer
+    '설명 "[" {"a": 1}',
+    r'설명 "[\" ]" {"a": 1}',  # an escaped quote does not end the quoted aside early
+    '"{"a": 1}"',  # a quoted answer itself still counts (its quote closes after it)
+])
+def test_quoted_brackets_before_the_answer_do_not_hide_it(text):
+    assert code.json_of(text) == {"a": 1}
+
+
+@pytest.mark.parametrize("text", [
+    '설명 [ " ] " {"a": 1}]',  # a quoted "]" must not unwrap an array answer
+    '설명 "[ ]" [{"a": 1}]',  # nor does a quoted pair cancel the real "["
+    '설명 "인용 [ {"a": 1}',  # an unterminated quote proves nothing; "[" still wraps
+])
+def test_quoted_brackets_do_not_unwrap_an_array_answer(text):
+    assert code.json_of(text) is None
