@@ -606,3 +606,38 @@ def test_finish_keeps_the_report_when_the_job_summary_is_unwritable(tmp_path, mo
     assert (tmp_path / "result.md").read_text().startswith("# title")
     assert json.loads((tmp_path / "result.json").read_text())["results"] == [{"ok": True}]
     assert "job summary not written" in capsys.readouterr().out
+
+
+def test_stale_gitleaks_report_is_not_counted_when_gitleaks_fails(tmp_path, monkeypatch):
+    # 지난 스캔의 리포트(발견 2건)가 남아 있는데 이번 gitleaks 가 리포트를
+    # 쓰지 못하고 실패하면, 옛 건수를 이번 결과로 세지 말고 불명(None)으로 드러낸다.
+    workspace(tmp_path, monkeypatch)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    monkeypatch.setattr(ops, "LOGS", logs)
+    (logs / "self_gitleaks.json").write_text('[{"RuleID": "a"}, {"RuleID": "b"}]')
+
+    def sh_gitleaks_missing(cmd, cwd=None, log=None, timeout=900, untrusted=False):
+        return (127, 0, "gitleaks: command not found") if cmd.startswith("gitleaks") else (0, 0, "")
+
+    monkeypatch.setattr(ops, "sh", sh_gitleaks_missing)
+    r = ops.repo_scan("self")
+    assert r["gitleaks_findings"] is None and r["gitleaks_rc"] == 127
+
+
+def test_fresh_gitleaks_report_is_counted_even_when_leaks_exit_nonzero(tmp_path, monkeypatch):
+    workspace(tmp_path, monkeypatch)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    monkeypatch.setattr(ops, "LOGS", logs)
+    (logs / "self_gitleaks.json").write_text('[{"RuleID": "old"}, {"RuleID": "old2"}]')
+
+    def sh_writing_report(cmd, cwd=None, log=None, timeout=900, untrusted=False):
+        if cmd.startswith("gitleaks"):
+            (logs / "self_gitleaks.json").write_text('[{"RuleID": "fresh"}]')
+            return 1, 0, ""  # 발견이 있으면 gitleaks 는 0 이 아닌 코드로 끝난다
+        return 0, 0, ""
+
+    monkeypatch.setattr(ops, "sh", sh_writing_report)
+    r = ops.repo_scan("self")
+    assert r["gitleaks_findings"] == 1 and r["gitleaks_rc"] == 1
