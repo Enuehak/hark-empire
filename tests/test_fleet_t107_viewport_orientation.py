@@ -52,6 +52,25 @@ def test_non_positive_or_non_finite_dimensions_are_rejected(viewport):
         shot.viewport_orientation(viewport)
 
 
+def test_boolean_dimensions_are_not_pixel_counts():
+    """bool은 치수가 아니다: True를 1px로, False를 0px로 분류하면 안 된다."""
+    with pytest.raises(ValueError):
+        shot.viewport_orientation({"width": True, "height": 600})
+    with pytest.raises(ValueError):
+        shot.viewport_orientation({"width": 800, "height": True})
+    with pytest.raises(ValueError):
+        shot.viewport_orientation({"width": True, "height": True})
+
+
+@pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
+def test_non_finite_string_dimensions_are_rejected(value):
+    """문자열 'inf'·'nan'도 float 무한대·NaN과 똑같이 거부한다."""
+    with pytest.raises(ValueError):
+        shot.viewport_orientation({"width": value, "height": 600})
+    with pytest.raises(ValueError):
+        shot.viewport_orientation({"width": 800, "height": value})
+
+
 def test_one_pixel_difference_decides_orientation():
     """1px 차이도 방향을 가른다."""
     assert shot.viewport_orientation({"width": 801, "height": 800}) == "landscape"

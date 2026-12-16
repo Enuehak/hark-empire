@@ -69,11 +69,14 @@ def viewport_orientation(viewport):
     """뷰포트 방향을 ``landscape``/``portrait``/``square`` 로 분류한다.
 
     width·height만 읽는 순수 함수로, 스크린샷 메타데이터 표시에 쓴다.
-    소수 치수는 절삭하지 않고 그대로 비교하며, 0·음수·무한대·NaN은
+    소수 치수는 절삭하지 않고 그대로 비교하며, bool·0·음수·무한대·NaN은
     실제 뷰포트가 아니므로 ValueError로 거부한다.
     """
-    width = float(viewport["width"])
-    height = float(viewport["height"])
+    raw_width, raw_height = viewport["width"], viewport["height"]
+    if isinstance(raw_width, bool) or isinstance(raw_height, bool):
+        raise ValueError("viewport width and height must be positive and finite")
+    width = float(raw_width)
+    height = float(raw_height)
     if not (0 < width < float("inf")) or not (0 < height < float("inf")):
         raise ValueError("viewport width and height must be positive and finite")
     if width > height:
