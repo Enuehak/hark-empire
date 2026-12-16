@@ -641,3 +641,53 @@ def test_fresh_gitleaks_report_is_counted_even_when_leaks_exit_nonzero(tmp_path,
     monkeypatch.setattr(ops, "sh", sh_writing_report)
     r = ops.repo_scan("self")
     assert r["gitleaks_findings"] == 1 and r["gitleaks_rc"] == 1
+
+
+# ───────────────── text encoding of logs and reports ─────────────────
+import pathlib as _pathlib
+
+
+def _spy_text_io(monkeypatch):
+    """Record the encoding every Path.write_text / Path.read_text call asks for."""
+    seen = {"write": [], "read": []}
+    real_write, real_read = _pathlib.Path.write_text, _pathlib.Path.read_text
+
+    def write_text(self, data, *args, **kwargs):
+        seen["write"].append((self.name, kwargs.get("encoding"), kwargs.get("errors")))
+        return real_write(self, data, *args, **kwargs)
+
+    def read_text(self, *args, **kwargs):
+        seen["read"].append((self.name, kwargs.get("encoding")))
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(_pathlib.Path, "write_text", write_text)
+    monkeypatch.setattr(_pathlib.Path, "read_text", read_text)
+    return seen
+
+
+def test_sh_writes_its_log_as_utf8_whatever_the_locale(tmp_path, monkeypatch):
+    monkeypatch.setattr(ops, "LOGS", tmp_path)
+    monkeypatch.setattr(ops, "run_command", lambda cmd, **kwargs: (0, "한글 로그 — ok"))
+    seen = _spy_text_io(monkeypatch)
+    ops.sh("echo", log="a.log")
+    assert seen["write"] == [("a.log", "utf-8", "replace")]
+    assert (tmp_path / "a.log").read_bytes() == "한글 로그 — ok".encode("utf-8")
+
+
+def test_gitleaks_report_is_read_as_utf8_whatever_the_locale(tmp_path, monkeypatch):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    monkeypatch.setattr(ops, "LOGS", logs)
+
+    def sh_report(cmd, cwd=None, log=None, timeout=900, untrusted=False):
+        if cmd.startswith("gitleaks"):
+            (logs / "n_gitleaks.json").write_bytes('[{"File": "문서.py"}]'.encode("utf-8"))
+        return 0, 0, ""
+
+    monkeypatch.setattr(ops, "sh", sh_report)
+    seen = _spy_text_io(monkeypatch)
+    result = ops.scan_tree("t", str(tree), "n", "tag")
+    assert result["gitleaks_findings"] == 1
+    assert ("n_gitleaks.json", "utf-8") in seen["read"]

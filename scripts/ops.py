@@ -79,7 +79,7 @@ def sh(cmd, cwd=None, log=None, timeout=900, untrusted=False):
     t0 = time.time()
     extra = {"untrusted": True} if untrusted else {}  # 기본 호출은 예전 시그니처 그대로(목 객체 호환)
     rc, out = run_command(cmd, cwd=cwd, timeout=timeout, **extra)  # 그룹 단위 타임아웃 + 토큰 가림
-    if log: (LOGS / log).write_text(out[-200000:])
+    if log: (LOGS / log).write_text(out[-200000:], encoding="utf-8", errors="replace")
     return rc, int(time.time() - t0), out
 def http_check(url, n=5):
     samples, codes = [], []
@@ -180,7 +180,7 @@ def scan_tree(t, d, name, tag):
         # 옛 발견 건수다. 이번 결과로 세지 말고 불명(None)으로 드러낸다.
         if rc and stale_stamp == (after.st_mtime_ns, after.st_size):
             raise ValueError("stale gitleaks report")
-        report = json.loads(report_path.read_text().strip() or "[]")
+        report = json.loads(report_path.read_text(encoding="utf-8").strip() or "[]")
         # 목록이 아닌 리포트(dict·문자열 등)의 길이를 발견 건수로 지어내지 않는다.
         r["gitleaks_findings"] = len(report) if isinstance(report, list) else None
     except (OSError, ValueError, TypeError): r["gitleaks_findings"] = None
