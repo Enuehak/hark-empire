@@ -170,17 +170,31 @@ def _unique_keys(pairs):
     return obj
 
 
+# A "{" only begins a JSON object when a quoted key, the closing brace of an
+# empty object, or the end of a truncated answer follows it. Any other brace
+# is prose punctuation (a "{key: value}" placeholder, a "{참고}" aside) and
+# must neither hide the real answer before it nor condemn it after it.
+_OBJECT_START = re.compile(r'\{[ \t\r\n]*(?=["}]|$)')
+
+
+def _object_start(text, pos=0):
+    match = _OBJECT_START.search(text, pos)
+    return match.start() if match else -1
+
+
 def json_of(text):
     """Pull the first JSON object out of a model answer (fences, prose, retries)."""
     if not isinstance(text, str) or not text.strip():
         return None
     text = text.strip()
-    start = text.find("{")
-    if start < 0 or text[:start].rstrip().endswith("[") or text.startswith("["):
+    start = _object_start(text)
+    # An object still inside an unclosed "[" is an array answer, not the
+    # object the schema asked for; a balanced "[참고]" aside is just prose.
+    if start < 0 or text.startswith("[") or text[:start].count("[") > text[:start].count("]"):
         return None
     try:
         obj, end = json.JSONDecoder(object_pairs_hook=_unique_keys).raw_decode(text, start)
-        if "{" in text[end:]:  # a second object/fragment after the answer is ambiguous
+        if _object_start(text, end) >= 0:  # a second object/fragment is ambiguous
             return None
         json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
     except (ValueError, RecursionError):

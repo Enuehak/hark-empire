@@ -242,3 +242,35 @@ def test_deeply_nested_answer_is_kept():
     text = '{"a":' + "[" * depth + "]" * depth + "}"
     obj = code.json_of(text)
     assert obj is not None and isinstance(obj["a"], list)
+
+
+@pytest.mark.parametrize("text", [
+    '형식 {key: value} 로 답합니다. {"a": 1}',  # a placeholder brace in the prose
+    '{참고} {"a": 1}',
+    '{{참고}} {"a": 1}',
+    '설명 [참고] {메모} {"a": 1}',  # balanced brackets and a prose brace together
+])
+def test_prose_braces_before_the_answer_do_not_hide_it(text):
+    assert code.json_of(text) == {"a": 1}
+
+
+@pytest.mark.parametrize("text", [
+    '{"a": 1} {참고}',
+    '{"a": 1} 형식은 {key: value} 입니다',
+    '```json\n{"a": 1}\n```\n{자리표시자} 설명',
+])
+def test_prose_braces_after_the_answer_do_not_discard_it(text):
+    assert code.json_of(text) == {"a": 1}
+
+
+@pytest.mark.parametrize("text", [
+    '{"a": } {"b": 2}',  # a malformed object attempt is not prose to skip past
+    '{"a": 1, "a": 2} {"b": 2}',  # neither is an ambiguous duplicate-key answer
+    '{"a": 1} {}',  # a second, empty object is still a second answer
+    '{"a": 1} { }',
+    '[{참고}, {"a": 1}]',  # prose braces do not unwrap an array answer
+    '설명 [{참고}, {"a": 1}]',  # ... even when the array sits inside prose
+    '{참고} [{"a": 1}]',
+])
+def test_object_attempts_stay_ambiguous_or_wrapped(text):
+    assert code.json_of(text) is None
