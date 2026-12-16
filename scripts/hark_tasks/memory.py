@@ -20,7 +20,13 @@ def append_memory(event: str) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     # NUL or terminal escapes would make the log binary to grep or repaint a viewer's screen.
-    summary = " ".join(_CONTROL.sub("", str(event)).splitlines()).strip()
+    try:
+        text = str(event)
+    except Exception:  # a broken __str__ must not lose the event or crash the caller
+        text = f"<{type(event).__name__} event>"
+    summary = " ".join(_CONTROL.sub("", text).splitlines()).strip()
+    if len(summary) > 2000:  # one runaway event must not bloat the log without bound
+        summary = summary[:2000] + "…[truncated]"
     entry = f"- {timestamp} {summary}\n"
 
     # Keep the leading separator and entry in one append, even for legacy files
