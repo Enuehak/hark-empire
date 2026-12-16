@@ -109,6 +109,8 @@ def text_of(res):
         # "choices"/"content"/"finish_reason" must not mask a truncated first.
         choice = json.loads(res["body"], object_pairs_hook=_unique_keys)["choices"][0]
         reason = choice.get("finish_reason")
+        if reason is not None and not isinstance(reason, str):
+            return ""  # a malformed reason must not bypass the truncation guard
         if isinstance(reason, str) and reason.strip().casefold() in (
                 "length", "content_filter"):
             return ""
