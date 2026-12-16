@@ -105,3 +105,23 @@ def test_text_of_lone_surrogate_content_is_rejected_by_json_of():
     # json_of, which must reject unencodable text instead of crashing later.
     body = '{"choices": [{"message": {"content": "\\ud800x"}, "finish_reason": "stop"}]}'
     assert code.json_of(code.text_of({"ok": True, "body": body})) is None
+
+
+def test_text_of_missing_finish_reason_keeps_content():
+    body = json.dumps({"choices": [{"message": {"content": "hello"}}]})
+    assert code.text_of({"ok": True, "body": body}) == "hello"
+
+
+def test_text_of_other_finish_reasons_keep_content():
+    for reason in ("tool_calls", "function_call", ""):
+        assert code.text_of(_res(finish_reason=reason)) == "hello"
+
+
+def test_text_of_bytes_body_is_empty():
+    assert code.text_of({"ok": True, "body": b'{"choices":[]}'}) == ""
+
+
+def test_text_of_truthy_ok_keeps_content():
+    res = _res()
+    res["ok"] = 1
+    assert code.text_of(res) == "hello"
