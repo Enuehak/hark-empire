@@ -8,18 +8,21 @@ from threading import Lock
 
 _write_lock = Lock()
 UTC = timezone(timedelta(0))
-_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
 def append_memory(event: str) -> None:
     # Resolve the home directory only when it is needed: Path.home() raises RuntimeError
     # for an account without one, which must not break an explicitly configured path.
-    configured = os.environ.get("HARK_MEMORY_PATH")
+    # A blank or padded value (a common env-file typo) must not silently log to a
+    # file named "   " in the cwd: blank means unset, padding is trimmed.
+    configured = (os.environ.get("HARK_MEMORY_PATH") or "").strip()
     path = (Path(configured) if configured
             else Path.home() / ".local/state/hark-empire/memory.md").expanduser()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
-    # NUL or terminal escapes would make the log binary to grep or repaint a viewer's screen.
+    # NUL, C0/C1 terminal escapes, or bidi overrides would make the log binary to
+    # grep, repaint a viewer's screen, or visually forge the entry's text.
     try:
         text = str(event)
     except Exception:  # a broken __str__ must not lose the event or crash the caller
