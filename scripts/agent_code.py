@@ -112,8 +112,15 @@ def text_of(res):
         if reason is not None and not isinstance(reason, str):
             return ""  # a malformed reason must not bypass the truncation guard
         if isinstance(reason, str) and reason.strip().casefold() in (
-                "length", "content_filter"):
+                "length", "content_filter", "max_tokens"):
             return ""
+        message = choice["message"]
+        role = message.get("role") if isinstance(message, dict) else None
+        if role is not None and not (isinstance(role, str)
+                                     and role.strip().casefold() == "assistant"):
+            return ""  # an echoed user/system message is not the model's answer
+        if isinstance(message, dict) and message.get("refusal") not in (None, ""):
+            return ""  # a refusal beside partial content is not a usable answer
         content = choice["message"]["content"]
         return content if isinstance(content, str) else ""
     except (ValueError, TypeError, IndexError, KeyError, RecursionError, AttributeError):
