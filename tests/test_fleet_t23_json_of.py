@@ -357,3 +357,12 @@ def test_escaped_brackets_and_closers_do_not_hide_the_answer(text):
 ])
 def test_escaped_openers_do_not_unwrap_an_array_answer(text):
     assert code.json_of(text) is None
+
+
+def test_trailing_array_after_the_object_is_kept():
+    assert code.json_of('{"a": 1} [1]') == {"a": 1}
+
+
+def test_empty_object_and_null_values_are_kept():
+    assert code.json_of("{}") == {}
+    assert code.json_of('{"a": null}') == {"a": None}
