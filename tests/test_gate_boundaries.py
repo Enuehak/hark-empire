@@ -281,3 +281,15 @@ def test_gate_constants_match_the_documented_policy(gate):
     assert module.ALLOWED_PREFIX == ("scripts/", "tests/", ".github/ci/", "docs/")
     assert module.ALLOWED_FILES == ("README.md",)
     assert module.RUFF_FATAL == ("--select", "E9,F63,F7,F82")
+
+
+def test_duplicate_path_in_one_patch_is_refused(gate):
+    result = gate({"files": [entry(), entry()]})
+    assert result["ok"] is False
+    assert "duplicated in the same patch" in problems_of(result)
+
+
+def test_duplicate_path_after_normalisation_is_refused(gate):
+    result = gate({"files": [entry(), entry(path="scripts/./a.py")]})
+    assert result["ok"] is False
+    assert "duplicated in the same patch" in problems_of(result)
