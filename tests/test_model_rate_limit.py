@@ -388,3 +388,28 @@ def test_pick_fallback_model_ignores_blanks_dupes_and_bad_types():
     assert pick_fallback_model_2005([]) is None
     assert pick_fallback_model_2005(None, preferred="ghost") is None
     assert pick_fallback_model_2005(["a"], preferred="ghost") == "a"
+
+
+def test_retry_after_600_spellings_all_gate_the_retry():
+    for value in ("600.0", "6e2", "+600", " 600 "):
+        assert retry_after_seconds(value) == 600.0
+        limited = SimpleNamespace(
+            status_code=503, headers={"Retry-After": value}, close=Mock())
+        send = Mock(return_value=limited)
+        budget = TokenBudget(1000, clock=lambda: 0, sleep=lambda delay: None)
+        result = post_with_budget(
+            send, budget, 100, sleep=lambda delay: None, jitter=lambda *_: 0)
+        assert result is limited
+        send.assert_called_once()
+        limited.close.assert_not_called()
+
+
+def test_retry_after_just_above_cap_gates_the_retry():
+    limited = SimpleNamespace(
+        status_code=429, headers={"Retry-After": "60.000001"}, close=Mock())
+    send = Mock(return_value=limited)
+    budget = TokenBudget(1000, clock=lambda: 0, sleep=lambda delay: None)
+    result = post_with_budget(
+        send, budget, 100, sleep=lambda delay: None, jitter=lambda *_: 0)
+    assert result is limited
+    send.assert_called_once()
