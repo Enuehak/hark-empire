@@ -190,7 +190,15 @@ def json_of(text):
     start = _object_start(text)
     # An object still inside an unclosed "[" is an array answer, not the
     # object the schema asked for; a balanced "[참고]" aside is just prose.
-    if start < 0 or text.startswith("[") or text[:start].count("[") > text[:start].count("]"):
+    # Track depth in order: a stray "]" in earlier prose must not cancel a
+    # later "[" that still wraps the object ('설명 ] [{"a": 1}]').
+    depth = 0
+    for char in text[:start]:
+        if char == "[":
+            depth += 1
+        elif char == "]" and depth:
+            depth -= 1
+    if start < 0 or text.startswith("[") or depth:
         return None
     try:
         obj, end = json.JSONDecoder(object_pairs_hook=_unique_keys).raw_decode(text, start)
