@@ -222,6 +222,12 @@ def _closing_quote(text, pos):
     return -1
 
 
+# Prose also quotes brackets with code spans, single quotes and paired
+# typographic/Korean quotes ('`[`', "'['", "“[”", "「[」"); brackets inside
+# a closed span are prose, exactly like the double-quoted case below.
+_QUOTE_PAIRS = {"`": "`", "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"}
+
+
 def json_of(text):
     """Pull the first JSON object out of a model answer (fences, prose, retries)."""
     if not isinstance(text, str) or not text.strip():
@@ -243,6 +249,13 @@ def json_of(text):
         char = prefix[i]
         if char == '"':
             closing = _closing_quote(prefix, i)
+            if closing >= 0:
+                i = closing + 1
+                continue
+        elif char in _QUOTE_PAIRS:
+            # An unterminated span (a lone apostrophe in "don't", an open
+            # code fence) proves nothing: fall through so brackets count.
+            closing = prefix.find(_QUOTE_PAIRS[char], i + 1)
             if closing >= 0:
                 i = closing + 1
                 continue
