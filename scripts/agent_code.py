@@ -101,26 +101,46 @@ def ask(vendor, model, messages, max_tokens=2200, temperature=0.2):
     return {"ok": False, "error": f"unknown vendor {vendor}"}
 
 
+# Finish reasons that mean the draft was stopped or failed before completion.
+_FAILED_FINISH_REASONS = frozenset({
+    "length", "max_tokens", "content_filter",
+    "error", "safety", "recitation", "blocklist", "prohibited_content", "spii",
+})
+
+
+def _has_error(value):
+    """True when a gateway error field carries a real error, not an empty placeholder."""
+    return bool(value)
+
+
 def text_of(res):
     if not isinstance(res, dict) or not res.get("ok"):
         return ""
+    body = res.get("body")
+    if not isinstance(body, str):
+        return ""  # a non-text body (bytes, dict) is not a decoded model answer
     try:
         # Duplicate keys are ambiguous (json_of rejects them too): a second
         # "choices"/"content"/"finish_reason" must not mask a truncated first.
-        choice = json.loads(res["body"], object_pairs_hook=_unique_keys)["choices"][0]
+        payload = json.loads(body, object_pairs_hook=_unique_keys)
+        if not isinstance(payload, dict) or _has_error(payload.get("error")):
+            return ""  # a 200 body that still reports an upstream error is not an answer
+        choice = payload["choices"][0]
+        if not isinstance(choice, dict) or _has_error(choice.get("error")):
+            return ""
         reason = choice.get("finish_reason")
         if reason is not None and not isinstance(reason, str):
             return ""  # a malformed reason must not bypass the truncation guard
-        if isinstance(reason, str) and reason.strip().casefold() in (
-                "length", "content_filter", "max_tokens"):
+        if isinstance(reason, str) and reason.strip().casefold() in _FAILED_FINISH_REASONS:
             return ""
         message = choice["message"]
+        if isinstance(message, dict) and (_has_error(message.get("error"))
+                                          or _has_error(message.get("refusal"))):
+            return ""  # an error or refusal beside partial content is not a usable answer
         role = message.get("role") if isinstance(message, dict) else None
         if role is not None and not (isinstance(role, str)
                                      and role.strip().casefold() == "assistant"):
             return ""  # an echoed user/system message is not the model's answer
-        if isinstance(message, dict) and message.get("refusal") not in (None, ""):
-            return ""  # a refusal beside partial content is not a usable answer
         content = choice["message"]["content"]
         return content if isinstance(content, str) else ""
     except (ValueError, TypeError, IndexError, KeyError, RecursionError, AttributeError):
