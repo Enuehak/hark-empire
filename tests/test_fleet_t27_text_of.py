@@ -79,3 +79,29 @@ def test_text_of_duplicate_content_is_ambiguous():
 def test_text_of_returns_content_verbatim():
     assert code.text_of(_res(content="  hello\n")) == "  hello\n"
     assert code.text_of(_res(content="")) == ""
+
+
+def test_text_of_non_string_finish_reason_is_empty():
+    # A malformed reason (list/dict/number/bool) is ambiguous like a duplicate
+    # key: it must not slip a possibly truncated draft past the guard above.
+    for reason in (["length"], {"reason": "length"}, 42, True):
+        assert code.text_of(_res(finish_reason=reason)) == ""
+
+
+def test_text_of_choices_wrong_container_is_empty():
+    assert code.text_of({"ok": True, "body": '{"choices": {"0": {}}}'}) == ""
+    assert code.text_of({"ok": True, "body": '{"choices": "abc"}'}) == ""
+    assert code.text_of({"ok": True, "body": '{"choices": null}'}) == ""
+
+
+def test_text_of_bom_body_is_empty():
+    body = "\ufeff" + json.dumps(
+        {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]})
+    assert code.text_of({"ok": True, "body": body}) == ""
+
+
+def test_text_of_lone_surrogate_content_is_rejected_by_json_of():
+    # text_of returns the content verbatim; the only callers feed it to
+    # json_of, which must reject unencodable text instead of crashing later.
+    body = '{"choices": [{"message": {"content": "\\ud800x"}, "finish_reason": "stop"}]}'
+    assert code.json_of(code.text_of({"ok": True, "body": body})) is None
