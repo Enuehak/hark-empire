@@ -220,3 +220,25 @@ def test_unwritable_job_summary_keeps_the_report(panel, tmp_path, monkeypatch):
     _, report = panel([None] * 6)
     assert report["kind"] == "code-agent" and not report["patch_ready"]
     assert (tmp_path / "code-result.md").is_file()
+
+
+@pytest.mark.parametrize("text", [
+    '{"a":1e999}',          # overflow to inf must not pass as a usable answer
+    b'{"a":1}',             # bytes are not a model text answer
+    '{"a":1,}',             # trailing comma
+    '{a:1}',                # unquoted key
+])
+def test_more_unusable_answers_are_rejected(text):
+    assert code.json_of(text) is None
+
+
+def test_braces_inside_strings_and_trailing_list_are_kept():
+    assert code.json_of('{"a":"} {"}') == {"a": "} {"}
+    assert code.json_of('{"a":1} [1,2]') == {"a": 1}
+
+
+def test_deeply_nested_answer_is_kept():
+    depth = 100
+    text = '{"a":' + "[" * depth + "]" * depth + "}"
+    obj = code.json_of(text)
+    assert obj is not None and isinstance(obj["a"], list)
