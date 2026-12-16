@@ -310,3 +310,28 @@ def test_quoted_brackets_before_the_answer_do_not_hide_it(text):
 ])
 def test_quoted_brackets_do_not_unwrap_an_array_answer(text):
     assert code.json_of(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    '설명 `[` {"a": 1}',  # a code-span "[" is prose, not an array wrapping the answer
+    "설명 '[' {\"a\": 1}",
+    '설명 “[” {"a": 1}',  # typographic quotes quote brackets too
+    '설명 ‘[’ {"a": 1}',
+    '설명 「[」 {"a": 1}',  # ... and Korean quotation brackets
+    '설명 『[』 {"a": 1}',
+])
+def test_other_quoted_brackets_before_the_answer_do_not_hide_it(text):
+    assert code.json_of(text) == {"a": 1}
+
+
+@pytest.mark.parametrize("text", [
+    '설명 [ `]` {"a": 1}]',  # a code-span "]" must not unwrap an array answer
+    "설명 [ ']' {\"a\": 1}]",
+    '설명 [ “]” {"a": 1}]',
+    '설명 [ 「]」 {"a": 1}]',
+    "don't wrap [{\"a\": 1}]",  # a lone apostrophe proves nothing; "[" still wraps
+    '설명 `미완성 [ {"a": 1}',  # an unterminated code span proves nothing either
+    "설명 '미완성 [ {\"a\": 1}",
+])
+def test_other_quoted_brackets_do_not_unwrap_an_array_answer(text):
+    assert code.json_of(text) is None
