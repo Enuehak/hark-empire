@@ -228,6 +228,19 @@ def _closing_quote(text, pos):
 _QUOTE_PAIRS = {"`": "`", "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"}
 
 
+def _closing_span(text, pos, closer):
+    """Index of the unescaped closer for the span opening at pos, or -1."""
+    i = pos + 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == closer:
+            return i
+        else:
+            i += 1
+    return -1
+
+
 def json_of(text):
     """Pull the first JSON object out of a model answer (fences, prose, retries)."""
     if not isinstance(text, str) or not text.strip():
@@ -247,6 +260,12 @@ def json_of(text):
     i = 0
     while i < len(prefix):
         char = prefix[i]
+        if char == "\\":
+            # An escaped bracket or quote opener is prose punctuation, not
+            # structure ('\[', '\`[ \`'); a doubled backslash escapes itself,
+            # so the bracket after it still counts ('\\[{"a": 1}]').
+            i += 2
+            continue
         if char == '"':
             closing = _closing_quote(prefix, i)
             if closing >= 0:
@@ -255,7 +274,7 @@ def json_of(text):
         elif char in _QUOTE_PAIRS:
             # An unterminated span (a lone apostrophe in "don't", an open
             # code fence) proves nothing: fall through so brackets count.
-            closing = prefix.find(_QUOTE_PAIRS[char], i + 1)
+            closing = _closing_span(prefix, i, _QUOTE_PAIRS[char])
             if closing >= 0:
                 i = closing + 1
                 continue

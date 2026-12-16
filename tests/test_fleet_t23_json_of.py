@@ -335,3 +335,25 @@ def test_other_quoted_brackets_before_the_answer_do_not_hide_it(text):
 ])
 def test_other_quoted_brackets_do_not_unwrap_an_array_answer(text):
     assert code.json_of(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    r'설명 \[ {"a": 1}',  # an escaped "[" is prose, not an array wrapping the answer
+    r'설명 \\\[ {"a": 1}',  # three backslashes: the last one still escapes the "["
+    r'설명 [ \\] {"a": 1}',  # a doubled backslash escapes itself; "]" really closes
+    "설명 '\\'[ ' {\"a\": 1}",  # an escaped quote does not end the quoted aside early
+    r'설명 `\`[ ` {"a": 1}',  # ... and neither does an escaped backtick
+])
+def test_escaped_brackets_and_closers_do_not_hide_the_answer(text):
+    assert code.json_of(text) == {"a": 1}
+
+
+@pytest.mark.parametrize("text", [
+    r'설명 [ \] {"a": 1}]',  # an escaped "]" must not unwrap an array answer
+    r'설명 \\[{"a": 1}]',  # a doubled backslash leaves "[" wrapping the object
+    r'설명 \`[ \` {"a": 1}]',  # escaped backticks open no code span to hide "["
+    r'설명 \"[ \" {"a": 1}]',  # escaped double quotes quote nothing either
+    "설명 \\'[ \\' {\"a\": 1}]",  # ... and neither do escaped single quotes
+])
+def test_escaped_openers_do_not_unwrap_an_array_answer(text):
+    assert code.json_of(text) is None
