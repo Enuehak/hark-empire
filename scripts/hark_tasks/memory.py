@@ -11,15 +11,35 @@ UTC = timezone(timedelta(0))
 _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
+def _mkdir_private(directory: Path) -> None:
+    """Create every missing ancestor with mode 0o700 (mkdir's mode only covers the leaf)."""
+    missing = []
+    current = directory
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    for folder in reversed(missing):
+        folder.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(folder, 0o700)
+
+
 def append_memory(event: str) -> None:
     # Resolve the home directory only when it is needed: Path.home() raises RuntimeError
     # for an account without one, which must not break an explicitly configured path.
     # A blank or padded value (a common env-file typo) must not silently log to a
     # file named "   " in the cwd: blank means unset, padding is trimmed.
     configured = (os.environ.get("HARK_MEMORY_PATH") or "").strip()
-    path = (Path(configured) if configured
-            else Path.home() / ".local/state/hark-empire/memory.md").expanduser()
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if configured:
+        path = Path(configured).expanduser()
+    else:
+        # An empty HOME makes Path.home() return "/" (the filesystem root), so the
+        # default log would silently land in /.local/state instead of failing.
+        if os.environ.get("HOME") is not None and not os.environ["HOME"].strip():
+            raise RuntimeError("Could not determine home directory.")
+        path = (Path.home() / ".local/state/hark-empire/memory.md").expanduser()
+    _mkdir_private(path.parent)
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     # NUL, C0/C1 terminal escapes, or bidi overrides would make the log binary to
     # grep, repaint a viewer's screen, or visually forge the entry's text.
@@ -40,6 +60,9 @@ def append_memory(event: str) -> None:
             path, "a+b", opener=lambda name, flags: os.open(name, flags, 0o600)
         ) as stream,
     ):
+        # An existing file keeps its old mode on open; tighten it so a log created
+        # with a permissive umask does not stay world-readable.
+        os.chmod(path, 0o600)
         if stream.tell():
             stream.seek(-1, os.SEEK_END)
             if stream.read(1) != b"\n":
