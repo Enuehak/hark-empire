@@ -125,3 +125,37 @@ def test_text_of_truthy_ok_keeps_content():
     res = _res()
     res["ok"] = 1
     assert code.text_of(res) == "hello"
+
+
+def test_text_of_max_tokens_reason_is_truncated():
+    # OpenAI-compatible gateways in front of Anthropic-style models report
+    # truncation as "max_tokens"; that partial draft must not count either.
+    assert code.text_of(_res(finish_reason="max_tokens")) == ""
+    assert code.text_of(_res(finish_reason=" Max_Tokens ")) == ""
+
+
+def test_text_of_non_assistant_role_is_not_an_answer():
+    for role in ("user", "system", "tool", 42, ["assistant"]):
+        body = json.dumps({"choices": [{"message": {"role": role, "content": "echo"},
+                                         "finish_reason": "stop"}]})
+        assert code.text_of({"ok": True, "body": body}) == ""
+
+
+def test_text_of_assistant_role_spelling_variants_keep_content():
+    for role in ("assistant", " Assistant ", "ASSISTANT"):
+        body = json.dumps({"choices": [{"message": {"role": role, "content": "hi"},
+                                         "finish_reason": "stop"}]})
+        assert code.text_of({"ok": True, "body": body}) == "hi"
+
+
+def test_text_of_refusal_beside_content_is_empty():
+    for refusal in ("I cannot help with that.", " ", True):
+        body = json.dumps({"choices": [{"message": {"role": "assistant",
+                                                     "content": "partial",
+                                                     "refusal": refusal},
+                                         "finish_reason": "stop"}]})
+        assert code.text_of({"ok": True, "body": body}) == ""
+    body = json.dumps({"choices": [{"message": {"role": "assistant",
+                                                 "content": "hi", "refusal": None},
+                                     "finish_reason": "stop"}]})
+    assert code.text_of({"ok": True, "body": body}) == "hi"
