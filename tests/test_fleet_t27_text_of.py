@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 import agent_code as code
 
 
@@ -159,3 +161,43 @@ def test_text_of_refusal_beside_content_is_empty():
                                                  "content": "hi", "refusal": None},
                                      "finish_reason": "stop"}]})
     assert code.text_of({"ok": True, "body": body}) == "hi"
+
+
+def _body(choice_extra=None, message_extra=None, top_extra=None):
+    message = {"role": "assistant", "content": "partial", **(message_extra or {})}
+    choice = {"message": message, "finish_reason": "stop", **(choice_extra or {})}
+    return json.dumps({"choices": [choice], **(top_extra or {})})
+
+
+@pytest.mark.parametrize("where", ["body", "choice", "message"])
+def test_text_of_error_beside_content_is_empty(where):
+    error = {"message": "upstream failed", "type": "server_error"}
+    if where == "body":
+        body = _body(top_extra={"error": error})
+    elif where == "choice":
+        body = _body(choice_extra={"error": error})
+    else:
+        body = _body(message_extra={"error": error})
+    assert code.text_of({"ok": True, "body": body}) == ""
+
+
+def test_text_of_empty_error_placeholders_keep_content():
+    body = _body(top_extra={"error": None}, choice_extra={"error": {}},
+                 message_extra={"error": None})
+    assert code.text_of({"ok": True, "body": body}) == "partial"
+
+
+@pytest.mark.parametrize("reason", [
+    "error", "Safety", " RECITATION ", "blocklist", "prohibited_content", "spii",
+])
+def test_text_of_failed_finish_reasons_are_empty(reason):
+    assert code.text_of(_res(finish_reason=reason)) == ""
+
+
+@pytest.mark.parametrize("body", [
+    json.dumps({"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]}).encode(),
+    {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]},
+    ["choices"],
+])
+def test_text_of_non_string_body_is_empty_even_with_valid_choices(body):
+    assert code.text_of({"ok": True, "body": body}) == ""
