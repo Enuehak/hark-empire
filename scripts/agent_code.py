@@ -189,6 +189,19 @@ def _object_start(text, pos=0):
     return match.start() if match else -1
 
 
+def _closing_quote(text, pos):
+    """Index of the unescaped quote closing the one at pos, or -1."""
+    i = pos + 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == '"':
+            return i
+        else:
+            i += 1
+    return -1
+
+
 def json_of(text):
     """Pull the first JSON object out of a model answer (fences, prose, retries)."""
     if not isinstance(text, str) or not text.strip():
@@ -198,13 +211,26 @@ def json_of(text):
     # An object still inside an unclosed "[" is an array answer, not the
     # object the schema asked for; a balanced "[참고]" aside is just prose.
     # Track depth in order: a stray "]" in earlier prose must not cancel a
-    # later "[" that still wraps the object ('설명 ] [{"a": 1}]').
+    # later "[" that still wraps the object ('설명 ] [{"a": 1}]'). Brackets
+    # inside a closed quoted aside are prose too: a quoted "[" must not hide
+    # the answer, and a quoted "]" must not unwrap an array answer. A quote
+    # that never closes before the object proves nothing, so its brackets
+    # still count ('설명 "인용 [ {"a": 1}').
     depth = 0
-    for char in text[:start]:
-        if char == "[":
+    prefix = text[:start] if start >= 0 else ""
+    i = 0
+    while i < len(prefix):
+        char = prefix[i]
+        if char == '"':
+            closing = _closing_quote(prefix, i)
+            if closing >= 0:
+                i = closing + 1
+                continue
+        elif char == "[":
             depth += 1
         elif char == "]" and depth:
             depth -= 1
+        i += 1
     if start < 0 or text.startswith("[") or depth:
         return None
     try:
