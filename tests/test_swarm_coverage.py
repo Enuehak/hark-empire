@@ -445,6 +445,45 @@ def test_browser_shards_cover_contrast_touch_and_horizontal_overflow_paths(tmp_p
     assert len(hscroll["findings"]) == 2
 
 
+def test_shard_contrast_records_http_401_auth_gate_as_measured_finding(tmp_path, monkeypatch):
+    """401 인증 관문은 '측정 불가'가 아니라 HTTP 401 결함으로 남고 잡은 초록으로 끝난다."""
+    monkeypatch.setattr(swarm, "OUT", tmp_path / "out")
+    blank = {"nodes": 0, "min": None, "worst": "", "below45": 0, "below30": 0}
+    sync, _browser = _fake_sync_playwright([dict(blank) for _ in range(8)])
+    monkeypatch.setattr(swarm, "_playwright", lambda: sync)
+    monkeypatch.setattr(_FakePage, "goto", lambda self, *_a, **_k: SimpleNamespace(status=401))
+
+    rec = swarm.shard_contrast("a11y-contrast")
+
+    assert rec["ok"] is True
+    assert rec["metrics"]["pages"] == 8
+    assert rec["metrics"]["measured"] == 0
+    assert rec["metrics"]["evaluated"] == 8
+    errors = [f for f in rec["findings"] if f["severity"] == "error"]
+    assert len(errors) == 8
+    assert all("HTTP 401" in f["item"] for f in errors)
+
+
+def test_shard_contrast_reports_blank_200_page_and_stays_unmeasured_when_every_page_errors(
+        tmp_path, monkeypatch):
+    """200 빈 본문은 경고로, 모든 페이지 평가 실패는 진짜 측정 실패(ok=False)로 남긴다."""
+    monkeypatch.setattr(swarm, "OUT", tmp_path / "out")
+    blank = {"nodes": 0, "min": None, "worst": "", "below45": 0, "below30": 0}
+    sync, _browser = _fake_sync_playwright([dict(blank) for _ in range(8)])
+    monkeypatch.setattr(swarm, "_playwright", lambda: sync)
+    blank_rec = swarm.shard_contrast("contrast-blank")
+    assert blank_rec["ok"] is True
+    assert all(f["severity"] == "warn" and "본문 텍스트 없음" in f["item"]
+               for f in blank_rec["findings"])
+
+    sync, _browser = _fake_sync_playwright([{"error": "Timeout 45000ms exceeded"} for _ in range(8)])
+    monkeypatch.setattr(swarm, "_playwright", lambda: sync)
+    failed_rec = swarm.shard_contrast("contrast-down")
+    assert failed_rec["ok"] is False
+    assert failed_rec["metrics"]["evaluated"] == 0
+    assert all(f["severity"] == "error" for f in failed_rec["findings"])
+
+
 def test_shard_vitals_handles_errors_thresholds_and_empty_values(tmp_path, monkeypatch):
     monkeypatch.setattr(swarm, "OUT", tmp_path / "out")
     specs = [
