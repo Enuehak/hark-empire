@@ -1,0 +1,97 @@
+name: "🚌 astra-fleet 워커 (astra-fleet-worker)"
+run-name: "astra-fleet worker · ${{ inputs.node || 'github-runner-1' }} · ${{ inputs.note || 'adhoc' }}"
+
+# jakebot.v6.army 의 astra-fleet 작업 대기열을 잠깐 도와주는 단명(ephemeral) 배치 워커.
+# - 수동 workflow_dispatch 전용: 스케줄·push 트리거 없음, 상시 루프(keep-alive) 없음.
+# - 작업 1회 ~ 최대 5분: 큐에서 작업을 claim → heartbeat → result 제출 후 스스로 종료.
+#   (대기 작업이 없으면 idle_timeout 으로 ~25초 만에 스스로 종료)
+# - 워커 토큰은 저장소 Secret FLEET_WORKER_TOKEN 에서만 읽고 로그·산출물에 출력하지 않는다.
+# - 인바운드 포트 없음. https://jakebot.v6.army/fleet/v1/* 로만 HTTPS Pull.
+on:
+  workflow_dispatch:
+    inputs:
+      node:
+        description: "워커 노드 이름 (기본 github-runner-1)"
+        required: false
+        default: "github-runner-1"
+        type: string
+      slots:
+        description: "동시 작업 슬롯 수 (1-8, 기본 4)"
+        required: false
+        default: "4"
+        type: string
+      caps:
+        description: "워커 capability 태그 (쉼표 구분, 기본 light,crawl,github)"
+        required: false
+        default: "light,crawl,github"
+        type: string
+      max_runtime_seconds:
+        description: "최대 실행 시간 초 (30-240, 기본 150)"
+        required: false
+        default: "150"
+        type: string
+      note:
+        description: "실행 메모 (run 이름에만 표시)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: astra-fleet-worker
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    name: "astra-fleet · ${{ inputs.node || 'github-runner-1' }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FLEET_URL: https://jakebot.v6.army
+      FLEET_NODE: ${{ inputs.node }}
+      FLEET_SLOTS: ${{ inputs.slots }}
+      FLEET_CAPS: ${{ inputs.caps }}
+      FLEET_MAX_RUNTIME: ${{ inputs.max_runtime_seconds }}
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout (fleet worker scripts)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run ephemeral worker — claim → heartbeat → result → exit
+        env:
+          FLEET_WORKER_TOKEN: ${{ secrets.FLEET_WORKER_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FLEET_WORKER_TOKEN:-}" ]; then
+            echo "::error::Repository secret FLEET_WORKER_TOKEN is not set (Settings → Secrets and variables → Actions)."
+            exit 2
+          fi
+          umask 077
+          install -d -m 700 "$RUNNER_TEMP/astra-fleet"
+          TOKEN_FILE="$RUNNER_TEMP/astra-fleet/worker.token"
+          printf '%s' "$FLEET_WORKER_TOKEN" > "$TOKEN_FILE"
+          chmod 600 "$TOKEN_FILE"
+          python3 -I .github/astra-fleet/run_ephemeral_worker.py \
+            --fleet-url "$FLEET_URL" \
+            --node-name "$FLEET_NODE" \
+            --slots "$FLEET_SLOTS" \
+            --caps "$FLEET_CAPS" \
+            --token-file "$TOKEN_FILE" \
+            --poll-interval 2 \
+            --heartbeat-interval 30 \
+            --idle-exit-seconds 25 \
+            --batch-grace-seconds 3 \
+            --max-runtime-seconds "$FLEET_MAX_RUNTIME" \
+            --shutdown-grace 15 \
+            --log-level INFO
+          rm -f "$TOKEN_FILE"
