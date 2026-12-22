@@ -1,9 +1,11 @@
 name: "🚌 astra-fleet 워커 (astra-fleet-worker)"
-run-name: "astra-fleet worker · ${{ inputs.node || 'github-runner-1' }} · ${{ inputs.note || 'adhoc' }}"
+run-name: "astra-fleet worker ×${{ inputs.count || '1' }} · ${{ inputs.note || 'adhoc' }}"
 
 # jakebot.v6.army 의 astra-fleet 작업 대기열을 잠깐 도와주는 단명(ephemeral) 배치 워커.
 # - 수동 workflow_dispatch 전용: 스케줄·push 트리거 없음, 상시 루프(keep-alive) 없음.
-# - 작업 1회 ~ 최대 5분: 큐에서 작업을 claim → heartbeat → result 제출 후 스스로 종료.
+# - count(기본 1, 최대 10): matrix 로 github-runner-1..count 를 한 번에 띄운다.
+#   (진짜 어려운 작업은 count=2~10 으로 여러 대 버스트, 각 잡은 슬롯별 concurrency 로 직렬화)
+# - 잡 1개 = 작업 1회 ~ 최대 5분: 큐에서 작업을 claim → heartbeat → result 제출 후 스스로 종료.
 #   (대기 작업이 없으면 idle_timeout 으로 ~25초 만에 스스로 종료)
 # - 인증: GitHub Actions OIDC(id-token: write)로 실행마다 짧게 쓰는 워커 토큰을 교환한다.
 #   저장소 Secret 불필요(있으면 FLEET_WORKER_TOKEN 이 우선). 토큰은 로그에 출력하지 않는다.
@@ -11,8 +13,13 @@ run-name: "astra-fleet worker · ${{ inputs.node || 'github-runner-1' }} · ${{ 
 on:
   workflow_dispatch:
     inputs:
+      count:
+        description: "동시에 띄울 단명 러너 수 (1-10, 기본 1; 2 이상이면 github-runner-1..count)"
+        required: false
+        default: "1"
+        type: string
       node:
-        description: "워커 노드 이름 (기본 github-runner-1)"
+        description: "count=1 일 때 워커 노드 이름 (기본 github-runner-1)"
         required: false
         default: "github-runner-1"
         type: string
@@ -39,20 +46,76 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-
-concurrency:
-  group: astra-fleet-worker
-  cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: "prepare · count=${{ inputs.count || '1' }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - name: Validate count (1-10) and build matrix
+        id: plan
+        env:
+          INPUT_COUNT: ${{ inputs.count }}
+          INPUT_NODE: ${{ inputs.node }}
+        run: |
+          set -euo pipefail
+          raw="$(printf '%s' "${INPUT_COUNT:-}" | tr -d '[:space:]')"
+          [ -z "$raw" ] && raw='1'
+          case "$raw" in
+            ''|*[!0-9]*)
+              echo "::error::count must be an integer between 1 and 10 (got '$raw')"
+              exit 2
+              ;;
+          esac
+          count=$((10#$raw))
+          if [ "$count" -lt 1 ] || [ "$count" -gt 10 ]; then
+            echo "::error::count must be between 1 and 10 (got $count)"
+            exit 2
+          fi
+          node="${INPUT_NODE:-github-runner-1}"
+          node="$(printf '%s' "$node" | tr -d '[:space:]')"
+          [ -z "$node" ] && node='github-runner-1'
+          case "$node" in
+            *[!A-Za-z0-9._-]*)
+              echo "::error::node may only contain letters, digits, dot, underscore, hyphen (got '$node')"
+              exit 2
+              ;;
+          esac
+          entries=""
+          for i in $(seq 1 "$count"); do
+            if [ "$count" -eq 1 ]; then n="$node"; else n="github-runner-$i"; fi
+            [ -n "$entries" ] && entries="$entries,"
+            entries="$entries{\"slot\":$i,\"node\":\"$n\"}"
+          done
+          matrix="{\"include\":[$entries]}"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "planned count=$count matrix=$matrix"
+
   worker:
-    name: "astra-fleet · ${{ inputs.node || 'github-runner-1' }}"
+    needs: prepare
+    name: "astra-fleet · ${{ matrix.node }}"
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    concurrency:
+      group: gha-worker-${{ matrix.slot }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
     env:
       FLEET_URL: https://jakebot.v6.army
-      FLEET_NODE: ${{ inputs.node }}
+      FLEET_NODE: ${{ matrix.node }}
       FLEET_SLOTS: ${{ inputs.slots }}
       FLEET_CAPS: ${{ inputs.caps }}
       FLEET_MAX_RUNTIME: ${{ inputs.max_runtime_seconds }}
