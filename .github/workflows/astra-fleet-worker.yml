@@ -1,15 +1,22 @@
 name: "🚌 astra-fleet 워커 (astra-fleet-worker)"
-run-name: "astra-fleet worker ×${{ inputs.count || '1' }} · ${{ inputs.note || 'adhoc' }}"
+run-name: "astra-fleet worker ×${{ inputs.count || '1' }}${{ inputs.enable_browser == true && ' · 🌐browser' || '' }} · ${{ inputs.note || 'adhoc' }}"
 
 # jakebot.v6.army 의 astra-fleet 작업 대기열을 잠깐 도와주는 단명(ephemeral) 배치 워커.
 # - 수동 workflow_dispatch 전용: 스케줄·push 트리거 없음, 상시 루프(keep-alive) 없음.
-# - count(기본 1, 최대 10): matrix 로 github-runner-1..count 를 한 번에 띄운다.
+# - count(기본 1, 1~10): matrix 로 github-runner-1..count 를 한 번에 띄운다.
 #   (진짜 어려운 작업은 count=2~10 으로 여러 대 버스트, 각 잡은 슬롯별 concurrency 로 직렬화)
 # - 잡 1개 = 작업 1회 ~ 최대 5분: 큐에서 작업을 claim → heartbeat → result 제출 후 스스로 종료.
-#   (대기 작업이 없으면 idle_timeout 으로 ~25초 만에 스스로 종료)
+#   (대기 작업이 없으면 max_idle_s(기본 45초) 만에 스스로 종료; 잡 timeout 은 10분)
 # - 인증: GitHub Actions OIDC(id-token: write)로 실행마다 짧게 쓰는 워커 토큰을 교환한다.
-#   저장소 Secret 불필요(있으면 FLEET_WORKER_TOKEN 이 우선). 토큰은 로그에 출력하지 않는다.
+#   저장소 Secret 불필요 · 새 PAT 없음 · 토큰은 로그에 출력하지 않는다.
 # - 인바운드 포트 없음. https://jakebot.v6.army/fleet/v1/* 로만 HTTPS Pull.
+# - v1.1.0 범용 연산(worker_agent.py): echo/light/crawl + extract·transform·verify·
+#   rss_sitemap·safe_eval_expr·sysinfo.
+# - enable_browser=true (기본 false: 순수 연산 버스트 ~15초): Playwright Chromium(actions/cache@v4)
+#   으로 안전 QA 모드 실행 — 내장 selftest(합성 폼 E2E·쿠키/localStorage 격리) + 허용 스모크
+#   (https://example.com/) + JSON 요약 아티팩트. URL 정책: 허용 호스트(기본 example.com)만,
+#   http/https 만, 사설/루프백/링크로컬/메타데이터/CGNAT/file:// 차단. 대량 외부 스크래핑·자동가입·
+#   캡차 우회 금지.
 on:
   workflow_dispatch:
     inputs:
@@ -29,14 +36,29 @@ on:
         default: "4"
         type: string
       caps:
-        description: "워커 capability 태그 (쉼표 구분, 기본 light,crawl,github)"
+        description: "워커 capability 태그 (쉼표 구분, 기본 light,crawl,github + v1.1.0 범용 6종)"
         required: false
-        default: "light,crawl,github"
+        default: "light,crawl,github,extract,transform,verify,rss_sitemap,safe_eval_expr,sysinfo"
         type: string
       max_runtime_seconds:
-        description: "최대 실행 시간 초 (30-240, 기본 150)"
+        description: "워커 최대 실행 시간 초 (30-240, 기본 150)"
         required: false
         default: "150"
+        type: string
+      max_idle_s:
+        description: "대기 작업이 없을 때 스스로 종료하기까지의 유휴 초 (3-180, 기본 45; 상한 180)"
+        required: false
+        default: "45"
+        type: string
+      enable_browser:
+        description: "안전 Chromium QA 모드 (기본 false: 순수 연산 버스트 ~15초)"
+        required: false
+        default: false
+        type: boolean
+      browser_workers:
+        description: "브라우저 모드 동시 격리 BrowserContext 수 (1-16, 기본 8; 상한 16)"
+        required: false
+        default: "8"
         type: string
       note:
         description: "실행 메모 (run 이름에만 표시)"
@@ -49,7 +71,7 @@ permissions:
 
 jobs:
   prepare:
-    name: "prepare · count=${{ inputs.count || '1' }}"
+    name: "prepare · count=${{ inputs.count || '1' }}${{ inputs.enable_browser == true && ' · browser' || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -57,36 +79,80 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       count: ${{ steps.plan.outputs.count }}
+      slots: ${{ steps.plan.outputs.slots }}
+      caps: ${{ steps.plan.outputs.caps }}
+      max_runtime: ${{ steps.plan.outputs.max_runtime }}
+      max_idle_s: ${{ steps.plan.outputs.max_idle_s }}
+      enable_browser: ${{ steps.plan.outputs.enable_browser }}
+      browser_workers: ${{ steps.plan.outputs.browser_workers }}
     steps:
-      - name: Validate count (1-10) and build matrix
+      - name: Validate inputs (count 1-10, browser caps) and build matrix
         id: plan
         env:
           INPUT_COUNT: ${{ inputs.count }}
           INPUT_NODE: ${{ inputs.node }}
+          INPUT_SLOTS: ${{ inputs.slots }}
+          INPUT_CAPS: ${{ inputs.caps }}
+          INPUT_MAX_RUNTIME: ${{ inputs.max_runtime_seconds }}
+          INPUT_MAX_IDLE_S: ${{ inputs.max_idle_s }}
+          INPUT_ENABLE_BROWSER: ${{ inputs.enable_browser }}
+          INPUT_BROWSER_WORKERS: ${{ inputs.browser_workers }}
         run: |
           set -euo pipefail
+          die() { echo "::error::$*"; exit 2; }
+
+          # --- count: 정수 1..10 (초과 시 실패 — GitHub Actions 무료 한도 20보다 훨씬 아래)
           raw="$(printf '%s' "${INPUT_COUNT:-}" | tr -d '[:space:]')"
           [ -z "$raw" ] && raw='1'
           case "$raw" in
-            ''|*[!0-9]*)
-              echo "::error::count must be an integer between 1 and 10 (got '$raw')"
-              exit 2
-              ;;
+            ''|*[!0-9]*) die "count must be an integer between 1 and 10 (got '$raw')" ;;
           esac
           count=$((10#$raw))
           if [ "$count" -lt 1 ] || [ "$count" -gt 10 ]; then
-            echo "::error::count must be between 1 and 10 (got $count)"
-            exit 2
+            die "count must be between 1 and 10 (got $count)"
           fi
-          node="${INPUT_NODE:-github-runner-1}"
-          node="$(printf '%s' "$node" | tr -d '[:space:]')"
+
+          # --- node: count=1 일 때의 노드 이름 (화이트리스트 github-runner-1..10 밖이면 OIDC 가 거부)
+          node="$(printf '%s' "${INPUT_NODE:-github-runner-1}" | tr -d '[:space:]')"
           [ -z "$node" ] && node='github-runner-1'
           case "$node" in
-            *[!A-Za-z0-9._-]*)
-              echo "::error::node may only contain letters, digits, dot, underscore, hyphen (got '$node')"
-              exit 2
-              ;;
+            *[!A-Za-z0-9._-]*) die "node may only contain letters, digits, dot, underscore, hyphen (got '$node')" ;;
           esac
+
+          # --- 정수 입력 정규화 (범위 밖은 상한/하한으로 clamp)
+          clamp_int() {  # <name> <raw> <default> <min> <max>
+            local name="$1" vv="$2" def="$3" lo="$4" hi="$5"
+            vv="$(printf '%s' "${vv:-}" | tr -d '[:space:]')"
+            [ -z "$vv" ] && vv="$def"
+            case "$vv" in ''|*[!0-9]*) die "$name must be an integer (got '$vv')" ;; esac
+            vv=$((10#$vv))
+            [ "$vv" -lt "$lo" ] && vv="$lo"
+            [ "$vv" -gt "$hi" ] && vv="$hi"
+            printf '%s' "$vv"
+          }
+          slots="$(clamp_int slots "${INPUT_SLOTS:-}" 4 1 8)"
+          max_runtime="$(clamp_int max_runtime_seconds "${INPUT_MAX_RUNTIME:-}" 150 30 240)"
+          max_idle_s="$(clamp_int max_idle_s "${INPUT_MAX_IDLE_S:-}" 45 3 180)"
+          browser_workers="$(clamp_int browser_workers "${INPUT_BROWSER_WORKERS:-}" 8 1 16)"
+
+          # --- enable_browser: boolean (기본 false → 순수 연산 버스트 초고속)
+          eb="$(printf '%s' "${INPUT_ENABLE_BROWSER:-false}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+          case "$eb" in
+            ''|'false'|'0'|'no'|'off') eb='false' ;;
+            'true'|'1'|'yes'|'on') eb='true' ;;
+            *) die "enable_browser must be true or false (got '$eb')" ;;
+          esac
+
+          # --- caps: letters/digits/_ . - , 만 허용, 소문자 중복 제거. 기본값은 v1.1.0 범용 6종 포함
+          caps="$(printf '%s' "${INPUT_CAPS:-}" | tr -d '[:space:]')"
+          [ -z "$caps" ] && caps='light,crawl,github,extract,transform,verify,rss_sitemap,safe_eval_expr,sysinfo'
+          case "$caps" in
+            *[!A-Za-z0-9_,.-]*) die "caps may only contain letters, digits, underscore, dot, hyphen, comma (got '$caps')" ;;
+          esac
+          [ "${#caps}" -le 200 ] || die "caps too long (${#caps} > 200)"
+          caps="$(printf '%s' "$caps" | tr '[:upper:]' '[:lower:]' | tr ',' '\n' | sed '/^$/d' | sort -u | paste -sd, -)"
+          [ -n "$caps" ] || die "caps must not be empty"
+
           entries=""
           for i in $(seq 1 "$count"); do
             if [ "$count" -eq 1 ]; then n="$node"; else n="github-runner-$i"; fi
@@ -94,15 +160,23 @@ jobs:
             entries="$entries{\"slot\":$i,\"node\":\"$n\"}"
           done
           matrix="{\"include\":[$entries]}"
-          echo "count=$count" >> "$GITHUB_OUTPUT"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "planned count=$count matrix=$matrix"
+          {
+            echo "count=$count"
+            echo "slots=$slots"
+            echo "caps=$caps"
+            echo "max_runtime=$max_runtime"
+            echo "max_idle_s=$max_idle_s"
+            echo "enable_browser=$eb"
+            echo "browser_workers=$browser_workers"
+            echo "matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
+          echo "planned count=$count slots=$slots max_runtime=$max_runtime max_idle_s=$max_idle_s enable_browser=$eb browser_workers=$browser_workers caps=$caps matrix=$matrix"
 
   worker:
     needs: prepare
     name: "astra-fleet · ${{ matrix.node }}"
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       max-parallel: 10
@@ -116,9 +190,12 @@ jobs:
     env:
       FLEET_URL: https://jakebot.v6.army
       FLEET_NODE: ${{ matrix.node }}
-      FLEET_SLOTS: ${{ inputs.slots }}
-      FLEET_CAPS: ${{ inputs.caps }}
-      FLEET_MAX_RUNTIME: ${{ inputs.max_runtime_seconds }}
+      FLEET_SLOTS: ${{ needs.prepare.outputs.slots }}
+      FLEET_CAPS: ${{ needs.prepare.outputs.caps }}
+      FLEET_MAX_RUNTIME: ${{ needs.prepare.outputs.max_runtime }}
+      FLEET_MAX_IDLE_S: ${{ needs.prepare.outputs.max_idle_s }}
+      ENABLE_BROWSER: ${{ needs.prepare.outputs.enable_browser }}
+      BROWSER_WORKERS: ${{ needs.prepare.outputs.browser_workers }}
       PYTHONUNBUFFERED: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -133,8 +210,6 @@ jobs:
           python-version: "3.12"
 
       - name: Run ephemeral worker — OIDC enroll → claim → heartbeat → result → exit
-        env:
-          FLEET_WORKER_TOKEN: ${{ secrets.FLEET_WORKER_TOKEN }}
         run: |
           set -euo pipefail
           umask 077
@@ -148,9 +223,56 @@ jobs:
             --oidc-audience astra-fleet \
             --poll-interval 2 \
             --heartbeat-interval 30 \
-            --idle-exit-seconds 25 \
+            --idle-exit-seconds "$FLEET_MAX_IDLE_S" \
             --batch-grace-seconds 3 \
             --max-runtime-seconds "$FLEET_MAX_RUNTIME" \
             --shutdown-grace 15 \
             --log-level INFO
           rm -f "$RUNNER_TEMP/astra-fleet/worker.token"
+
+      - name: "(browser) Install Playwright python package + resolve version"
+        id: pw
+        if: needs.prepare.outputs.enable_browser == 'true'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --no-input --quiet playwright
+          v="$(python3 -c 'import importlib.metadata as m; print(m.version("playwright"))')"
+          echo "playwright version: $v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: "(browser) Restore Playwright Chromium cache (~/.cache/ms-playwright)"
+        id: pwcache
+        if: needs.prepare.outputs.enable_browser == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-py312-pw${{ steps.pw.outputs.version }}-chromium
+
+      - name: "(browser) Install Chromium + system deps (no-op download on cache hit)"
+        if: needs.prepare.outputs.enable_browser == 'true'
+        env:
+          PW_CACHE_HIT: ${{ steps.pwcache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          echo "playwright cache-hit=${PW_CACHE_HIT:-false}"
+          python3 -m playwright install --with-deps chromium
+
+      - name: "(browser) Safe Chromium QA — selftest (synthetic form, isolation) + example.com smoke"
+        if: needs.prepare.outputs.enable_browser == 'true'
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$RUNNER_TEMP/gha-browser"
+          python3 -I .github/astra-fleet/browser_safe_runner.py \
+            --node "$FLEET_NODE" \
+            --workers "$BROWSER_WORKERS" \
+            --min-avail-mb 2048 \
+            --out "$RUNNER_TEMP/gha-browser/browser_summary.json"
+
+      - name: "(browser) Upload browser QA summary artifact (JSON, no secrets)"
+        if: always() && needs.prepare.outputs.enable_browser == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gha-browser-summary-${{ matrix.node }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gha-browser/
+          retention-days: 7
+          if-no-files-found: warn
