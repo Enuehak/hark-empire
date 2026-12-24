@@ -402,14 +402,16 @@ def shard_contrast(shard: str) -> dict:
                 for tag in ("desktop", "mobile"):
                     ctx = new_context(browser, tag)
                     page = ctx.new_page()
+                    status = 0
                     try:
-                        page.goto(BASE + path, wait_until="domcontentloaded", timeout=45000)
+                        resp = page.goto(BASE + path, wait_until="domcontentloaded", timeout=45000)
+                        status = resp.status if resp is not None else 0
                         page.wait_for_timeout(2200)
                         res = page.evaluate(CONTRAST_JS)
                     except Exception as exc:  # noqa: BLE001
                         res = {"error": f"{type(exc).__name__}: {str(exc)[:120]}"}
                     ctx.close()
-                    rows.append({"page": label, "viewport": tag,
+                    rows.append({"page": label, "viewport": tag, "status": status,
                                  "nodes": res.get("nodes"), "min": res.get("min"),
                                  "weakest_text": res.get("worst"),
                                  "below_aa": res.get("below45"), "below_3": res.get("below30"),
@@ -417,12 +419,24 @@ def shard_contrast(shard: str) -> dict:
                     if res.get("error"):
                         findings.append(finding("a11y", f"{label} ({tag}) 대비 측정 실패",
                                                 res["error"], "페이지 응답 확인", "error"))
-                    elif res.get("min") is not None and res["min"] < CONTRAST_LARGE:
+                    elif status >= 400 or status == 0:
+                        # 401 같은 오류·인증 응답은 빈 본문(텍스트 0개)이라 대비를 잴 수 없다.
+                        # 다른 샤드처럼 '나쁜 측정값'으로 findings에 남기고 잡은 초록으로 둔다.
+                        findings.append(finding(
+                            "a11y", f"{label} ({tag}) HTTP {status} — 대비 측정 불가",
+                            f"{path} → HTTP {status}, 본문 텍스트 {res.get('nodes') or 0}개",
+                            "공개 응답·인증 상태 확인", "error"))
+                    elif res.get("min") is None:
+                        findings.append(finding(
+                            "a11y", f"{label} ({tag}) 본문 텍스트 없음 — 대비 측정 불가",
+                            f"{path} → HTTP {status}, 본문 텍스트 {res.get('nodes') or 0}개",
+                            "렌더 결과·본문 확인", "warn"))
+                    elif res["min"] < CONTRAST_LARGE:
                         findings.append(finding(
                             "a11y", f"{label} ({tag}) 텍스트 대비 {res['min']}:1",
                             f"가장 약한 텍스트 '{res.get('worst')}' — AA(4.5:1) 미달 {res.get('below45')}개",
                             "보조 텍스트 색을 밝게(예: 4.6:1 이상)", "error"))
-                    elif res.get("min") is not None and res["min"] < CONTRAST_AA:
+                    elif res["min"] < CONTRAST_AA:
                         findings.append(finding(
                             "a11y", f"{label} ({tag}) 텍스트 대비 {res['min']}:1",
                             f"'{res.get('worst')}' 가 AA(4.5:1) 미달, 본문 {res.get('below45')}개",
@@ -431,12 +445,15 @@ def shard_contrast(shard: str) -> dict:
     except Exception as exc:  # noqa: BLE001
         return emit(shard, "contrast", False, {}, [], note=f"브라우저 실패: {exc}")
     mins = [r["min"] for r in rows if r.get("min") is not None]
-    metrics = {"pages": len(rows), "measured": len(mins),
+    evaluated = sum(1 for r in rows if not r.get("error"))
+    metrics = {"pages": len(rows), "measured": len(mins), "evaluated": evaluated,
                "min_contrast": min(mins) if mins else None,
                "median_contrast": round(statistics.median(mins), 2) if mins else None,
                "combos_below_aa": sum(1 for r in rows if (r.get("min") or 99) < CONTRAST_AA),
                "detail": "; ".join(f"{r['page']}/{r['viewport']}={r['min']}" for r in rows)}
-    return emit(shard, "contrast", bool(mins), metrics, findings)
+    # ok = 측정을 했는가. 페이지가 읽혀 대비 함수가 돌았으면(내용이 401·빈 본문이어도)
+    # 값은 findings의 몫이고, 평가된 페이지가 하나도 없을 때만 빨간불이다.
+    return emit(shard, "contrast", evaluated > 0, metrics, findings)
 
 
 def shard_touch(shard: str) -> dict:
